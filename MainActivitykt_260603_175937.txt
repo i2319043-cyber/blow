@@ -1,0 +1,835 @@
+package com.example.ballisticcalculator
+
+import android.content.Context
+import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.cardview.widget.CardView
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.github.mikephil.charting.charts.LineChart
+import com.github.mikephil.charting.components.XAxis
+import com.github.mikephil.charting.data.Entry
+import com.github.mikephil.charting.data.LineData
+import com.github.mikephil.charting.data.LineDataSet
+import com.github.mikephil.charting.formatter.ValueFormatter
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.slider.Slider
+import com.google.android.material.switchmaterial.SwitchMaterial
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.*
+import kotlin.math.*
+
+// ============================================
+// МОДЕЛИ ДАННЫХ
+// ============================================
+
+data class TrajectoryPoint(
+    val distance: Double,
+    val height: Double,
+    val time: Double,
+    val velocity: Double,
+    val angle: Double = 0.0,
+    val energy: Double = 0.0,
+    val drop: Double = 0.0,
+    val windDrift: Double = 0.0
+)
+
+data class Target(
+    val distance: Double,
+    val height: Double = 0.0,
+    val size: Double = 0.3,
+    val isHit: Boolean = false
+)
+
+data class BallisticParams(
+    val initialVelocity: Double,
+    val angleDegrees: Double,
+    val mass: Double,
+    val caliber: Double,
+    val dragCoeff: Double,
+    val windSpeed: Double = 0.0,
+    val windAngleDegrees: Double = 0.0,
+    val airDensity: Double = 1.225,
+    val temperature: Double = 15.0,
+    val pressure: Double = 1013.25,
+    val humidity: Double = 50.0,
+    val useAirResistance: Boolean = true,
+    val useCoriolis: Boolean = false,
+    val latitude: Double = 55.0,
+    val timeStep: Double = 0.005
+)
+
+data class TelemetryData(
+    val time: Double,
+    val distance: Double,
+    val height: Double,
+    val velocity: Double,
+    val velocityKmh: Double,
+    val acceleration: Double,
+    val energy: Double,
+    val momentum: Double,
+    val dragForce: Double,
+    val machNumber: Double,
+    val dynamicPressure: Double,
+    val temperature: Double,
+    val overload: Double,
+    val angleDegrees: Double,
+    val angularVelocity: Double,
+    val liftForce: Double,
+    val spinRate: Double,
+    val stability: Double,
+    val energyLoss: Double,
+    val heatFlux: Double
+)
+
+data class WeaponPreset(
+    val id: String,
+    val name: String,
+    val description: String,
+    val parameters: BallisticParams,
+    val icon: String
+)
+
+// ============================================
+// БАЛЛИСТИЧЕСКИЙ КАЛЬКУЛЯТОР
+// ============================================
+
+class AdvancedBallisticCalculator {
+    companion object {
+        private const val G = 9.80665
+        private const val R = 287.05
+        private const val EARTH_ROTATION = 7.292115e-5
+    }
+    
+    fun calculateFullTrajectory(params: BallisticParams): List<TrajectoryPoint> {
+        val angleRad = Math.toRadians(params.angleDegrees)
+        val area = PI * (params.caliber / 2).pow(2)
+        
+        val actualAirDensity = calculateAirDensity(params.pressure, params.temperature, params.humidity)
+        val k = if (params.useAirResistance) 0.5 * params.dragCoeff * actualAirDensity * area / params.mass else 0.0
+        
+        val windRad = Math.toRadians(params.windAngleDegrees)
+        val windX = params.windSpeed * cos(windRad)
+        val windZ = params.windSpeed * sin(windRad)
+        
+        var x = 0.0
+        var y = 0.0
+        var z = 0.0
+        var vx = params.initialVelocity * cos(angleRad)
+        var vy = params.initialVelocity * sin(angleRad)
+        var vz = 0.0
+        var t = 0.0
+        
+        val points = mutableListOf<TrajectoryPoint>()
+        points.add(TrajectoryPoint(x, y, t, params.initialVelocity))
+        
+        while (y >= -0.1 && x < 5000 && points.size < 20000) {
+            val vxRel = vx - windX
+            val vzRel = vz - windZ
+            val v = sqrt(vxRel * vxRel + vy * vy + vzRel * vzRel)
+            
+            var dragAccel = 0.0
+            var dragAccelX = 0.0
+            var dragAccelZ = 0.0
+            
+            if (params.useAirResistance && v > 0) {
+                dragAccel = k * v
+                dragAccelX = dragAccel * vxRel
+                dragAccelZ = dragAccel * vzRel
+            }
+            
+            var coriolisX = 0.0
+            var coriolisY = 0.0
+            var coriolisZ = 0.0
+            
+            if (params.useCoriolis) {
+                val omega = EARTH_ROTATION
+                val latRad = Math.toRadians(params.latitude)
+                coriolisX = 2 * omega * (vz * sin(latRad) - vy * cos(latRad))
+                coriolisY = 2 * omega * vx * cos(latRad)
+                coriolisZ = -2 * omega * vx * sin(latRad)
+            }
+            
+            vx -= (dragAccelX + coriolisX) * params.timeStep
+            vy -= (G + dragAccel * vy + coriolisY) * params.timeStep
+            vz -= (dragAccelZ + coriolisZ) * params.timeStep
+            
+            x += vx * params.timeStep
+            y += vy * params.timeStep
+            z += vz * params.timeStep
+            t += params.timeStep
+            
+            val currentVelocity = sqrt(vx * vx + vy * vy + vz * vz)
+            val energy = 0.5 * params.mass * currentVelocity * currentVelocity
+            val drop = calculateDrop(x, params.angleDegrees, params.initialVelocity)
+            
+            points.add(TrajectoryPoint(
+                distance = x,
+                height = max(-0.1, y),
+                time = t,
+                velocity = currentVelocity,
+                angle = Math.toDegrees(atan2(vy, vx)),
+                energy = energy,
+                drop = drop,
+                windDrift = z
+            ))
+        }
+        return points
+    }
+    
+    private fun calculateAirDensity(pressure: Double, temperature: Double, humidity: Double): Double {
+        val tempKelvin = temperature + 273.15
+        val vaporPressure = 6.112 * exp((17.67 * temperature) / (temperature + 243.5)) * (humidity / 100)
+        val dryPressure = pressure - vaporPressure
+        return (dryPressure * 100) / (R * tempKelvin)
+    }
+    
+    private fun calculateDrop(distance: Double, angleDegrees: Double, velocity: Double): Double {
+        val angleRad = Math.toRadians(angleDegrees)
+        val timeToTarget = distance / (velocity * cos(angleRad))
+        val dropWithoutGravity = velocity * sin(angleRad) * timeToTarget
+        return 0.5 * G * timeToTarget * timeToTarget - dropWithoutGravity
+    }
+    
+    fun getDetailedCharacteristics(points: List<TrajectoryPoint>, targets: List<Target>): String {
+        if (points.isEmpty()) return "Нет данных"
+        val lastPoint = points.last()
+        val maxHeight = points.maxByOrNull { it.height }?.height ?: 0.0
+        val maxDistance = lastPoint.distance
+        val flightTime = lastPoint.time
+        val impactVelocity = lastPoint.velocity
+        val impactAngle = lastPoint.angle
+        val impactEnergy = lastPoint.energy
+        val maxDrift = points.maxByOrNull { abs(it.windDrift) }?.windDrift ?: 0.0
+        val hits = targets.count { it.isHit }
+        val totalTargets = targets.size
+        
+        return """
+            |━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+            |         БАЛЛИСТИЧЕСКИЙ РАСЧЕТ          
+            |━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+            |
+            |📊 ОСНОВНЫЕ ПАРАМЕТРЫ:
+            |  • Дальность:        ${String.format("%8.1f", maxDistance)} м
+            |  • Макс. высота:     ${String.format("%8.1f", maxHeight)} м
+            |  • Время полета:     ${String.format("%8.2f", flightTime)} с
+            |
+            |💥 В МОМЕНТ ПОРАЖЕНИЯ:
+            |  • Скорость:         ${String.format("%8.1f", impactVelocity)} м/с (${String.format("%.0f", impactVelocity * 3.6)} км/ч)
+            |  • Энергия:          ${String.format("%8.1f", impactEnergy)} Дж
+            |  • Угол падения:     ${String.format("%8.1f", impactAngle)}°
+            |
+            |🌬️ ВНЕШНИЕ ФАКТОРЫ:
+            |  • Снос ветром:      ${String.format("%8.2f", maxDrift)} м
+            |  • Снижение трассы:  ${String.format("%8.1f", lastPoint.drop)} м
+            |
+            |🎯 РЕЗУЛЬТАТЫ СТРЕЛЬБЫ:
+            |  • Поражено целей:   $hits из $totalTargets
+            |  • Точность:         ${if (totalTargets > 0) String.format("%.1f", hits.toDouble() / totalTargets * 100) else "0"}%
+            |
+            |━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        """.trimMargin()
+    }
+    
+    fun checkTargetsHit(points: List<TrajectoryPoint>, targets: List<Target>): List<Target> {
+        return targets.map { target ->
+            val hit = points.any { point ->
+                abs(point.distance - target.distance) < target.size / 2 && 
+                abs(point.height - target.height) < target.size / 2
+            }
+            target.copy(isHit = hit)
+        }
+    }
+}
+
+// ============================================
+// ТЕЛЕМЕТРИЯ
+// ============================================
+
+class TelemetryTracker {
+    private var previousPoint: TrajectoryPoint? = null
+    private val telemetryHistory = mutableListOf<TelemetryData>()
+    
+    fun update(point: TrajectoryPoint, params: BallisticParams): TelemetryData {
+        val dt = if (previousPoint != null) point.time - previousPoint!!.time else 0.01
+        val acceleration = if (previousPoint != null && dt > 0) (point.velocity - previousPoint!!.velocity) / dt else 0.0
+        val overload = abs(acceleration) / 9.81
+        val energy = 0.5 * params.mass * point.velocity * point.velocity
+        val momentum = params.mass * point.velocity
+        val area = PI * (params.caliber / 2).pow(2)
+        val dynamicPressure = 0.5 * params.airDensity * point.velocity * point.velocity
+        val dragForce = params.dragCoeff * dynamicPressure * area
+        val machNumber = point.velocity / 340.0
+        val stagnationTemp = params.temperature + (point.velocity * point.velocity) / (2 * 1005)
+        val angularVelocity = abs(point.angle - (previousPoint?.angle ?: point.angle)) / dt
+        val spinRate = point.velocity / 0.3
+        val liftForce = 0.5 * params.airDensity * point.velocity * point.velocity * area * 0.1 * Math.toRadians(point.angle)
+        val stability = min(1.0, (params.mass * point.velocity) / (params.mass * 900.0))
+        val initialEnergy = 0.5 * params.mass * params.initialVelocity * params.initialVelocity
+        val energyLoss = (1 - energy / initialEnergy) * 100
+        val heatFlux = 5.67e-8 * 0.8 * (stagnationTemp + 273.0).pow(4)
+        
+        val telemetry = TelemetryData(
+            time = point.time, distance = point.distance, height = point.height,
+            velocity = point.velocity, velocityKmh = point.velocity * 3.6,
+            acceleration = acceleration, energy = energy, momentum = momentum,
+            dragForce = dragForce, machNumber = machNumber, dynamicPressure = dynamicPressure,
+            temperature = stagnationTemp, overload = overload, angleDegrees = point.angle,
+            angularVelocity = angularVelocity, liftForce = abs(liftForce), spinRate = spinRate,
+            stability = stability, energyLoss = energyLoss, heatFlux = heatFlux
+        )
+        
+        telemetryHistory.add(telemetry)
+        previousPoint = point
+        return telemetry
+    }
+    
+    fun getLatestTelemetry(): TelemetryData? = telemetryHistory.lastOrNull()
+    fun clear() { telemetryHistory.clear(); previousPoint = null }
+}
+
+// ============================================
+// ПРЕСЕТЫ
+// ============================================
+
+object BallisticPresets {
+    val presets = listOf(
+        WeaponPreset("ak47", "AK-47", "7.62×39 мм, стандартный автомат",
+            BallisticParams(715.0, 0.0, 0.0079, 0.00762, 0.285), "🔫"),
+        WeaponPreset("m16", "M16", "5.56×45 мм, винтовка НАТО",
+            BallisticParams(948.0, 0.0, 0.0040, 0.00556, 0.295), "🔫"),
+        WeaponPreset("awp", "AWP", ".308 Winchester, снайперская винтовка",
+            BallisticParams(850.0, 0.0, 0.0102, 0.00762, 0.305), "🎯"),
+        WeaponPreset("mosin", "Мосина", "7.62×54R, винтовка Драгунова",
+            BallisticParams(830.0, 0.0, 0.0117, 0.00762, 0.298), "🐉"),
+        WeaponPreset("mp5", "MP5", "9×19 мм, пистолет-пулемёт",
+            BallisticParams(400.0, 0.0, 0.0080, 0.0090, 0.265), "🔫"),
+        WeaponPreset("howitzer", "Гаубица", "155 мм, артиллерийский снаряд",
+            BallisticParams(680.0, 45.0, 43.2, 0.155, 0.25, 10.0, 90.0), "💣"),
+        WeaponPreset("tank", "Танк Т-90", "125 мм, бронебойный снаряд",
+            BallisticParams(1700.0, 0.0, 7.8, 0.125, 0.32), "🚀"),
+        WeaponPreset("sniper_50", ".50 Cal", "12.7×99 мм, крупнокалиберная винтовка",
+            BallisticParams(920.0, 0.0, 0.045, 0.0127, 0.31), "🔫"),
+        WeaponPreset("railgun", "Рельсотрон", "Гиперзвуковой снаряд",
+            BallisticParams(2500.0, 5.0, 0.5, 0.020, 0.1), "⚡")
+    )
+}
+
+// ============================================
+// АДАПТЕРЫ
+// ============================================
+
+class TargetsAdapter(
+    private val targets: List<Target>,
+    private val onDelete: (Int) -> Unit
+) : RecyclerView.Adapter<TargetsAdapter.TargetViewHolder>() {
+    
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TargetViewHolder {
+        val view = LayoutInflater.from(parent.context)
+            .inflate(android.R.layout.simple_list_item_2, parent, false)
+        return TargetViewHolder(view)
+    }
+    
+    override fun onBindViewHolder(holder: TargetViewHolder, position: Int) {
+        holder.bind(targets[position])
+        holder.itemView.setOnLongClickListener { onDelete(position); true }
+    }
+    
+    override fun getItemCount() = targets.size
+    
+    class TargetViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val text1: TextView = itemView.findViewById(android.R.id.text1)
+        private val text2: TextView = itemView.findViewById(android.R.id.text2)
+        
+        fun bind(target: Target) {
+            text1.text = "🎯 Цель: ${target.distance} м | Высота: ${target.height} м | Размер: ${target.size} м"
+            text2.text = if (target.isHit) "✓ ПОРАЖЕНА!" else "✗ Не поражена"
+            text2.setTextColor(if (target.isHit) Color.parseColor("#4CAF50") else Color.parseColor("#F44336"))
+        }
+    }
+}
+
+class TelemetryAdapter(private val telemetryData: List<TelemetryData>) : 
+    RecyclerView.Adapter<TelemetryAdapter.TelemetryViewHolder>() {
+    
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TelemetryViewHolder {
+        val view = LayoutInflater.from(parent.context)
+            .inflate(android.R.layout.simple_list_item_2, parent, false)
+        return TelemetryViewHolder(view)
+    }
+    
+    override fun onBindViewHolder(holder: TelemetryViewHolder, position: Int) {
+        holder.bind(telemetryData[position])
+    }
+    
+    override fun getItemCount() = telemetryData.size
+    
+    class TelemetryViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val text1: TextView = itemView.findViewById(android.R.id.text1)
+        private val text2: TextView = itemView.findViewById(android.R.id.text2)
+        
+        fun bind(data: TelemetryData) {
+            text1.text = String.format("t=%.2fs | S=%.0fm | H=%.1fm | V=%.0fm/s", 
+                data.time, data.distance, data.height, data.velocity)
+            text2.text = String.format("E=%.0fJ | G=%.1fg | M=%.2f | T=%.0f°C",
+                data.energy, data.overload, data.machNumber, data.temperature)
+        }
+    }
+}
+
+// ============================================
+// ДИАЛОГ ПРЕСЕТОВ
+// ============================================
+
+class PresetsDialog(private val onPresetSelected: (WeaponPreset) -> Unit) : BottomSheetDialogFragment() {
+    
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        val recyclerView = RecyclerView(requireContext()).apply {
+            layoutManager = GridLayoutManager(context, 2)
+            adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+                override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                    val view = LayoutInflater.from(parent.context)
+                        .inflate(android.R.layout.simple_list_item_2, parent, false)
+                    return object : RecyclerView.ViewHolder(view) {}
+                }
+                override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                    val preset = BallisticPresets.presets[position]
+                    val text1 = holder.itemView.findViewById<TextView>(android.R.id.text1)
+                    val text2 = holder.itemView.findViewById<TextView>(android.R.id.text2)
+                    text1.text = "${preset.icon} ${preset.name}"
+                    text2.text = "${preset.description} | V0=${preset.parameters.initialVelocity} м/с"
+                    holder.itemView.setOnClickListener { onPresetSelected(preset); dismiss() }
+                }
+                override fun getItemCount() = BallisticPresets.presets.size
+            }
+        }
+        return recyclerView
+    }
+    
+    override fun onStart() {
+        super.onStart()
+        dialog?.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+}
+
+// ============================================
+// ФРАГМЕНТ ТЕЛЕМЕТРИИ
+// ============================================
+
+class TelemetryFragment : Fragment() {
+    private lateinit var chartVelocity: LineChart
+    private lateinit var chartEnergy: LineChart
+    private lateinit var chartOverload: LineChart
+    private lateinit var rvTelemetry: RecyclerView
+    private lateinit var tvCurrentTelemetry: TextView
+    private var telemetryHistory = mutableListOf<TelemetryData>()
+    
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        val scrollView = androidx.core.widget.NestedScrollView(requireContext())
+        val linearLayout = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 16, 16, 16)
+        }
+        
+        tvCurrentTelemetry = TextView(requireContext()).apply {
+            textSize = 11f
+            setTypeface(null, android.graphics.Typeface.MONOSPACE)
+            setBackgroundColor(Color.parseColor("#1a1a1a"))
+            setTextColor(Color.WHITE)
+            setPadding(16, 16, 16, 16)
+        }
+        linearLayout.addView(tvCurrentTelemetry)
+        
+        chartVelocity = createChart("Скорость (м/с)", Color.RED)
+        chartEnergy = createChart("Энергия (кДж)", Color.GREEN)
+        chartOverload = createChart("Перегрузка (g)", Color.YELLOW)
+        
+        linearLayout.addView(chartVelocity)
+        linearLayout.addView(chartEnergy)
+        linearLayout.addView(chartOverload)
+        
+        rvTelemetry = RecyclerView(requireContext()).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 400)
+            layoutManager = LinearLayoutManager(context)
+        }
+        linearLayout.addView(rvTelemetry)
+        scrollView.addView(linearLayout)
+        return scrollView
+    }
+    
+    private fun createChart(title: String, color: Int): LineChart {
+        return LineChart(requireContext()).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 250)
+            setBackgroundColor(Color.parseColor("#2a2a2a"))
+            description.isEnabled = false
+            legend.textColor = Color.WHITE
+            xAxis.apply {
+                position = XAxis.XAxisPosition.BOTTOM
+                textColor = Color.WHITE
+                valueFormatter = object : ValueFormatter() {
+                    override fun getFormattedValue(value: Float): String = "${value.toInt()}с"
+                }
+            }
+            axisLeft.textColor = Color.WHITE
+            axisRight.isEnabled = false
+        }
+    }
+    
+    fun updateTelemetry(telemetry: TelemetryData) {
+        telemetryHistory.add(telemetry)
+        if (telemetryHistory.size > 100) telemetryHistory.removeAt(0)
+        
+        tvCurrentTelemetry.text = buildString {
+            append("╔════════════════════════════════════════════════════════╗\n")
+            append("║              ТЕЛЕМЕТРИЯ В РЕАЛЬНОМ ВРЕМЕНИ             ║\n")
+            append("╠════════════════════════════════════════════════════════╣\n")
+            append("║ Время: ${String.format("%6.2f", telemetry.time)} с | Дист: ${String.format("%6.0f", telemetry.distance)} м | Выс: ${String.format("%5.1f", telemetry.height)} м║\n")
+            append("║ Скорость: ${String.format("%6.0f", telemetry.velocity)} м/с (${String.format("%4.0f", telemetry.velocityKmh)} км/ч) | M=${String.format("%4.2f", telemetry.machNumber)} ║\n")
+            append("║ Энергия: ${String.format("%7.0f", telemetry.energy)} Дж | Имп: ${String.format("%6.1f", telemetry.momentum)} кг·м/с ║\n")
+            append("║ Перегрузка: ${String.format("%5.1f", telemetry.overload)} g | Ускор: ${String.format("%5.0f", telemetry.acceleration)} м/с² ║\n")
+            append("║ Температура: ${String.format("%5.0f", telemetry.temperature)}°C | Стаб: ${String.format("%5.1f", telemetry.stability * 100)}% ║\n")
+            append("║ Снос ветром: ${String.format("%6.2f", telemetry.dragForce)} Н | Тепло: ${String.format("%6.0f", telemetry.heatFlux / 1000)} кВт/м² ║\n")
+            append("╚════════════════════════════════════════════════════════╝")
+        }
+        
+        updateChart(chartVelocity, telemetryHistory.mapIndexed { i, d -> Entry(i.toFloat(), d.velocity.toFloat()) }, Color.RED)
+        updateChart(chartEnergy, telemetryHistory.mapIndexed { i, d -> Entry(i.toFloat(), (d.energy / 1000).toFloat()) }, Color.GREEN)
+        updateChart(chartOverload, telemetryHistory.mapIndexed { i, d -> Entry(i.toFloat(), d.overload.toFloat()) }, Color.YELLOW)
+        
+        rvTelemetry.adapter = TelemetryAdapter(telemetryHistory.reversed())
+        rvTelemetry.scrollToPosition(0)
+    }
+    
+    private fun updateChart(chart: LineChart, entries: List<Entry>, color: Int) {
+        val dataSet = LineDataSet(entries, "").apply {
+            this.color = color
+            setCircleColor(color)
+            lineWidth = 2f
+            circleRadius = 3f
+            setDrawCircleHole(false)
+            valueTextSize = 9f
+            valueTextColor = Color.WHITE
+        }
+        chart.data = LineData(dataSet)
+        chart.invalidate()
+    }
+    
+    fun clear() {
+        telemetryHistory.clear()
+        tvCurrentTelemetry.text = "Ожидание данных телеметрии..."
+        chartVelocity.clear()
+        chartEnergy.clear()
+        chartOverload.clear()
+        rvTelemetry.adapter = TelemetryAdapter(emptyList())
+    }
+}
+
+// ============================================
+# ОСНОВНАЯ АКТИВНОСТЬ
+// ============================================
+
+class MainActivity : AppCompatActivity(), SensorEventListener {
+    
+    private lateinit var etVelocity: TextInputEditText
+    private lateinit var etAngle: TextInputEditText
+    private lateinit var etMass: TextInputEditText
+    private lateinit var etCaliber: TextInputEditText
+    private lateinit var etDragCoeff: TextInputEditText
+    private lateinit var etWindSpeed: TextInputEditText
+    private lateinit var etWindAngle: TextInputEditText
+    private lateinit var etAirDensity: TextInputEditText
+    private lateinit var etTemperature: TextInputEditText
+    private lateinit var btnCalculate: MaterialButton
+    private lateinit var tvResults: TextView
+    private lateinit var chart: LineChart
+    private lateinit var etTargetDistance: TextInputEditText
+    private lateinit var etTargetHeight: TextInputEditText
+    private lateinit var etTargetSize: TextInputEditText
+    private lateinit var btnAddTarget: MaterialButton
+    private lateinit var rvTargets: RecyclerView
+    private lateinit var switchWind: SwitchMaterial
+    private lateinit var switchAirResistance: SwitchMaterial
+    private lateinit var switchCoriolis: SwitchMaterial
+    private lateinit var sliderAnimation: Slider
+    private lateinit var tvAnimationProgress: TextView
+    private lateinit var btnAnimate: MaterialButton
+    
+    private val calculator = AdvancedBallisticCalculator()
+    private val targets = mutableListOf<Target>()
+    private lateinit var targetsAdapter: TargetsAdapter
+    private var currentTrajectory: List<TrajectoryPoint> = emptyList()
+    private lateinit var telemetryTracker: TelemetryTracker
+    private var telemetryFragment: TelemetryFragment? = null
+    private var animationJob: Job? = null
+    private lateinit var sensorManager: SensorManager
+    
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        
+        initViews()
+        setupRecyclerView()
+        setupListeners()
+        
+        telemetryTracker = TelemetryTracker()
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        
+        setDefaultValues()
+    }
+    
+    private fun initViews() {
+        etVelocity = findViewById(R.id.etVelocity)
+        etAngle = findViewById(R.id.etAngle)
+        etMass = findViewById(R.id.etMass)
+        etCaliber = findViewById(R.id.etCaliber)
+        etDragCoeff = findViewById(R.id.etDragCoeff)
+        etWindSpeed = findViewById(R.id.etWindSpeed)
+        etWindAngle = findViewById(R.id.etWindAngle)
+        etAirDensity = findViewById(R.id.etAirDensity)
+        etTemperature = findViewById(R.id.etTemperature)
+        btnCalculate = findViewById(R.id.btnCalculate)
+        tvResults = findViewById(R.id.tvResults)
+        chart = findViewById(R.id.chart)
+        etTargetDistance = findViewById(R.id.etTargetDistance)
+        etTargetHeight = findViewById(R.id.etTargetHeight)
+        etTargetSize = findViewById(R.id.etTargetSize)
+        btnAddTarget = findViewById(R.id.btnAddTarget)
+        rvTargets = findViewById(R.id.rvTargets)
+        switchWind = findViewById(R.id.switchWind)
+        switchAirResistance = findViewById(R.id.switchAirResistance)
+        switchCoriolis = findViewById(R.id.switchCoriolis)
+        sliderAnimation = findViewById(R.id.sliderAnimation)
+        tvAnimationProgress = findViewById(R.id.tvAnimationProgress)
+        btnAnimate = findViewById(R.id.btnAnimate)
+        
+        val btnPresets = findViewById<MaterialButton>(R.id.btnPresets)
+        val btnTelemetry = findViewById<MaterialButton>(R.id.btnTelemetry)
+        btnPresets.setOnClickListener { showPresetsDialog() }
+        btnTelemetry.setOnClickListener { showTelemetryDialog() }
+    }
+    
+    private fun setDefaultValues() {
+        etVelocity.setText("850")
+        etAngle.setText("0.5")
+        etMass.setText("0.008")
+        etCaliber.setText("0.00762")
+        etDragCoeff.setText("0.295")
+        etWindSpeed.setText("5")
+        etWindAngle.setText("90")
+        etAirDensity.setText("1.225")
+        etTemperature.setText("15")
+        etTargetSize.setText("0.3")
+        
+        targets.add(Target(300.0, 0.0, 0.3))
+        targets.add(Target(600.0, 0.0, 0.3))
+        targetsAdapter.notifyDataSetChanged()
+    }
+    
+    private fun setupRecyclerView() {
+        targetsAdapter = TargetsAdapter(targets) { position ->
+            targets.removeAt(position)
+            targetsAdapter.notifyDataSetChanged()
+            calculateAndUpdate()
+        }
+        rvTargets.layoutManager = LinearLayoutManager(this)
+        rvTargets.adapter = targetsAdapter
+    }
+    
+    private fun setupListeners() {
+        btnCalculate.setOnClickListener { calculateAndUpdate() }
+        btnAddTarget.setOnClickListener { addTarget() }
+        btnAnimate.setOnClickListener { animateTrajectory() }
+        sliderAnimation.addOnChangeListener { _, value, _ ->
+            tvAnimationProgress.text = "${value.toInt()}%"
+            if (currentTrajectory.isNotEmpty()) updateTrajectoryVisualization(value.toInt())
+        }
+        switchWind.setOnCheckedChangeListener { _, _ -> calculateAndUpdate() }
+        switchAirResistance.setOnCheckedChangeListener { _, _ -> calculateAndUpdate() }
+        switchCoriolis.setOnCheckedChangeListener { _, _ -> calculateAndUpdate() }
+    }
+    
+    private fun addTarget() {
+        val distance = etTargetDistance.text.toString().toDoubleOrNull()
+        val height = etTargetHeight.text.toString().toDoubleOrNull() ?: 0.0
+        val size = etTargetSize.text.toString().toDoubleOrNull() ?: 0.3
+        
+        if (distance != null && distance > 0) {
+            targets.add(Target(distance, height, size))
+            targetsAdapter.notifyDataSetChanged()
+            etTargetDistance.text?.clear()
+            etTargetHeight.text?.clear()
+            calculateAndUpdate()
+        } else {
+            Toast.makeText(this, "Введите корректное расстояние", Toast.LENGTH_SHORT).show()
+        }
+    }
+    
+    private fun calculateAndUpdate() {
+        try {
+            val velocity = etVelocity.text.toString().toDoubleOrNull() ?: 0.0
+            val angle = etAngle.text.toString().toDoubleOrNull() ?: 0.0
+            val mass = etMass.text.toString().toDoubleOrNull() ?: 0.0
+            val caliber = etCaliber.text.toString().toDoubleOrNull() ?: 0.0
+            val dragCoeff = etDragCoeff.text.toString().toDoubleOrNull() ?: 0.47
+            val windSpeed = if (switchWind.isChecked) etWindSpeed.text.toString().toDoubleOrNull() ?: 0.0 else 0.0
+            val windAngle = etWindAngle.text.toString().toDoubleOrNull() ?: 0.0
+            val airDensity = etAirDensity.text.toString().toDoubleOrNull() ?: 1.225
+            val temperature = etTemperature.text.toString().toDoubleOrNull() ?: 15.0
+            
+            if (velocity <= 0 || mass <= 0 || caliber <= 0) {
+                Toast.makeText(this, "Заполните обязательные поля", Toast.LENGTH_SHORT).show()
+                return
+            }
+            
+            val params = BallisticParams(
+                velocity, angle, mass, caliber, dragCoeff, windSpeed, windAngle,
+                airDensity, temperature, 1013.25, 50.0,
+                switchAirResistance.isChecked, switchCoriolis.isChecked
+            )
+            
+            currentTrajectory = calculator.calculateFullTrajectory(params)
+            tvResults.text = calculator.getDetailedCharacteristics(currentTrajectory, targets)
+            
+            val updatedTargets = calculator.checkTargetsHit(currentTrajectory, targets)
+            targets.clear()
+            targets.addAll(updatedTargets)
+            targetsAdapter.notifyDataSetChanged()
+            
+            drawFullTrajectory(currentTrajectory)
+            collectTelemetry(currentTrajectory, params)
+            
+        } catch (e: Exception) {
+            Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+    
+    private fun collectTelemetry(points: List<TrajectoryPoint>, params: BallisticParams) {
+        telemetryTracker.clear()
+        for (point in points) {
+            val telemetry = telemetryTracker.update(point, params)
+            telemetryFragment?.updateTelemetry(telemetry)
+        }
+    }
+    
+    private fun drawFullTrajectory(points: List<TrajectoryPoint>) {
+        val entries = points.map { Entry(it.distance.toFloat(), it.height.toFloat()) }
+        val trajectorySet = LineDataSet(entries, "Траектория").apply {
+            color = Color.BLUE
+            setCircleColor(Color.RED)
+            setDrawCircleHole(false)
+            circleRadius = 2f
+            lineWidth = 2f
+        }
+        
+        val dataSets = mutableListOf(trajectorySet)
+        
+        val hitEntries = targets.filter { it.isHit }.map { Entry(it.distance.toFloat(), 0f) }
+        if (hitEntries.isNotEmpty()) {
+            val hitSet = LineDataSet(hitEntries, "Попадания").apply {
+                color = Color.GREEN
+                setDrawCircles(true)
+                circleRadius = 8f
+                setCircleColor(Color.GREEN)
+                setDrawLine(false)
+            }
+            dataSets.add(hitSet)
+        }
+        
+        val missEntries = targets.filter { !it.isHit }.map { Entry(it.distance.toFloat(), 0f) }
+        if (missEntries.isNotEmpty()) {
+            val missSet = LineDataSet(missEntries, "Промахи").apply {
+                color = Color.RED
+                setDrawCircles(true)
+                circleRadius = 6f
+                setCircleColor(Color.RED)
+                setDrawLine(false)
+            }
+            dataSets.add(missSet)
+        }
+        
+        chart.data = LineData(dataSets)
+        chart.xAxis.apply {
+            position = XAxis.XAxisPosition.BOTTOM
+            valueFormatter = object : ValueFormatter() {
+                override fun getFormattedValue(value: Float): String = "${value.toInt()} м"
+            }
+        }
+        chart.axisLeft.valueFormatter = object : ValueFormatter() {
+            override fun getFormattedValue(value: Float): String = "${value.toInt()} м"
+        }
+        chart.description.isEnabled = false
+        chart.invalidate()
+    }
+    
+    private fun updateTrajectoryVisualization(progress: Int) {
+        if (currentTrajectory.isEmpty()) return
+        val pointsToShow = (currentTrajectory.size * progress / 100).coerceIn(1, currentTrajectory.size)
+        drawFullTrajectory(currentTrajectory.take(pointsToShow))
+    }
+    
+    private fun animateTrajectory() {
+        animationJob?.cancel()
+        sliderAnimation.value = 0f
+        animationJob = CoroutineScope(Dispatchers.Main).launch {
+            for (i in 0..100 step 2) {
+                sliderAnimation.value = i.toFloat()
+                delay(30)
+            }
+        }
+    }
+    
+    private fun showPresetsDialog() {
+        val dialog = PresetsDialog { preset ->
+            etVelocity.setText(preset.parameters.initialVelocity.toString())
+            etMass.setText(preset.parameters.mass.toString())
+            etCaliber.setText(preset.parameters.caliber.toString())
+            etDragCoeff.setText(preset.parameters.dragCoeff.toString())
+            etWindSpeed.setText(preset.parameters.windSpeed.toString())
+            etWindAngle.setText(preset.parameters.windAngleDegrees.toString())
+            etAirDensity.setText(preset.parameters.airDensity.toString())
+            etTemperature.setText(preset.parameters.temperature.toString())
+            etAngle.setText(preset.parameters.angleDegrees.toString())
+            Toast.makeText(this, "Выбран пресет: ${preset.name}", Toast.LENGTH_SHORT).show()
+            calculateAndUpdate()
+        }
+        dialog.show(supportFragmentManager, "presets_dialog")
+    }
+    
+    private fun showTelemetryDialog() {
+        if (telemetryFragment == null) {
+            telemetryFragment = TelemetryFragment()
+        }
+        supportFragmentManager.beginTransaction()
+            .replace(android.R.id.content, telemetryFragment!!, "telemetry")
+            .commit()
+        
+        AlertDialog.Builder(this)
+            .setTitle("📊 Телеметрия полёта")
+            .setMessage("Данные обновляются в реальном времени\n\n• Скорость и число Маха\n• Кинетическая энергия\n• Перегрузки (g)\n• Температура снаряда\n• Аэродинамические силы")
+            .setPositiveButton("Закрыть") { _, _ ->
+                supportFragmentManager.beginTransaction().remove(telemetryFragment!!).commit()
+            }
+            .setNeutralButton("Очистить") { _, _ -> telemetryFragment?.clear() }
+            .show()
+    }
+    
+    override fun onSensorChanged(event: SensorEvent?) {}
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+}
