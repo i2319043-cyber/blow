@@ -281,8 +281,8 @@ body{background:#050b16;color:var(--fg)}
 #gl{filter:drop-shadow(0 0 34px rgba(35,144,235,.2))}
 @media(max-width:760px){.panel{backdrop-filter:blur(24px)}.ph{background:linear-gradient(110deg,rgba(35,78,117,.22),transparent 75%)}}
 /* ---------- cinematic startup screen ---------- */
-#splash{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;overflow:hidden;background:#02050c;color:#eaf6ff;opacity:1;visibility:visible;transition:opacity .75s ease,visibility .75s ease}
-.splash-art{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}
+#splash{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;overflow:hidden;background:#02050c;color:#eaf6ff;opacity:1;visibility:visible;transition:opacity .75s ease,visibility .75s ease;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);box-sizing:border-box}
+.splash-art{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;object-position:center;display:block;z-index:1}
 .splash-bar{position:absolute;left:50%;bottom:3.5%;transform:translateX(-50%);z-index:2;display:flex;flex-direction:column;align-items:center;width:min(420px,86vw);padding:10px 14px;border-radius:14px;background:rgba(2,8,16,.55);backdrop-filter:blur(10px);border:1px solid rgba(120,190,255,.22)}
 #splash.done{opacity:0;visibility:hidden;pointer-events:none}
 #splash:before,#splash:after{display:none}
