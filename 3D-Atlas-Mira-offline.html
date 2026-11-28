@@ -3431,7 +3431,12 @@ Promise.resolve().then(()=>[JSON.parse($('dInfo').textContent),JSON.parse($('dGe
   updateSun();setInterval(updateSun,30000);
   if(!document.hidden)rafId=requestAnimationFrame(loop);
   $('splashStatus').textContent='Рельеф планеты подготовлен';
-  setTimeout(()=>$('splash').classList.add('done'),2200);
+  (function dismissSplash(){
+    const go=()=>setTimeout(()=>$('splash').classList.add('done'),2000);
+    const img=document.querySelector('.splash-art');
+    if(!img||img.complete)go();
+    else{img.addEventListener('load',go,{once:true});img.addEventListener('error',go,{once:true});setTimeout(go,2500)}
+  })();
   setTimeout(()=>loadTemps(),1500);
   setTimeout(()=>$('hint').classList.add('off'),3500);
 }).catch(err=>{$('loading').textContent='Не удалось загрузить данные. Обновите страницу.';$('splashStatus').textContent='Ошибка загрузки. Проверьте подключение и обновите страницу.';console.error(err)});
