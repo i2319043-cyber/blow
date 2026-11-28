@@ -406,6 +406,19 @@ html.hc .search input,html.hc .pick,html.hc .sel,html.hc .modes .opt,html.hc .to
 .skip:focus{left:12px}
 #netBar{position:absolute;left:12px;right:12px;top:0;z-index:15;padding:7px 12px;border-radius:0 0 10px 10px;background:#7a2a2aee;color:#fff;font-size:12px;text-align:center;pointer-events:none}
 #netBar[hidden]{display:none!important}
+.legend.pinned,.legend.show{opacity:1!important;transform:none!important;pointer-events:auto!important}
+.mode-more{opacity:.92}
+#toolsExtra{display:flex;flex-direction:column;gap:6px}
+#toolsMore{font-size:18px;font-weight:700}
+@media(max-width:760px){
+  .tools{display:flex!important;flex-direction:column;grid-template-columns:unset!important;gap:6px;right:10px;bottom:10px;z-index:7}
+  .tools button{width:36px;height:36px}
+  #toolsExtra{display:none}
+  .tools.more-open #toolsExtra{display:flex}
+  .legend{left:10px;bottom:10px;width:calc(100% - 58px)!important;max-width:none}
+  .modes{max-height:72px}
+}
+
 #fLang,#fPwa{width:100%;margin-top:6px}
 
 html.offline #cloudBtn,html.offline #etopoBtn,html.offline #isobarBtn,html.offline #pressureRefresh{opacity:.45}
@@ -428,11 +441,13 @@ html.offline #cloudBtn,html.offline #etopoBtn,html.offline #isobarBtn,html.offli
     <div class="modes" id="modes" role="group" aria-label="Режимы термокарты"></div>
     <div class="legend" id="legend"></div>
     <div class="mapLayerNote" id="mapLayerNote" role="note" hidden></div>
-    <div class="hint" id="hint">Вращайте пальцем, касайтесь страны</div>
+    <div class="hint" id="hint">Вращайте глобус · коснитесь страны · слои сверху · легенда</div>
     <div class="tools">
       <button id="zin" aria-label="Приблизить">+</button>
       <button id="zout" aria-label="Отдалить">−</button>
       <button id="spin" aria-label="Автовращение" aria-pressed="true" title="Автовращение"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button>
+      <button id="toolsMore" type="button" aria-label="Ещё кнопки карты" aria-expanded="false" title="Ещё слои карты">...</button>
+      <div id="toolsExtra">
       <button id="cloudBtn" aria-label="Облака" aria-pressed="true" title="Облака"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9.5a4.5 4.5 0 0 1-.5 8.5H7z"/></svg></button>
       <button id="reliefBtn" aria-label="Процедурный рельеф" aria-pressed="true" title="Процедурный рельеф">⛰</button>
       <button id="terrainBtn" aria-label="Настройки динамического рельефа" aria-expanded="false" title="Настройки рельефа">⚙</button>
@@ -446,6 +461,7 @@ html.offline #cloudBtn,html.offline #etopoBtn,html.offline #isobarBtn,html.offli
       <button id="legendBtn" aria-label="Показать легенду и подсказки" title="Легенда и подсказки">ⓘ</button>
       <button id="featBtn" aria-label="Инструменты: викторина, расстояние, поделиться" title="Инструменты" aria-expanded="false">☰</button>
       <button id="snapshot" aria-label="Сохранить снимок глобуса" title="Сохранить снимок глобуса"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+      </div>
     </div>
     <section id="featPanel" hidden aria-label="Инструменты">
       <div class="fh"><span>Инструменты</span><button id="featClose" type="button">Закрыть</button></div>
@@ -2506,10 +2522,10 @@ function tickText(s,v,i){
   return (last&&s.capHi?'≥ ':(first&&s.capLo?'≤ ':''))+txt;
 }
 const FLT=new WeakMap();
-function flash(el,ms){if(!el)return;el.classList.add('show');clearTimeout(FLT.get(el));FLT.set(el,setTimeout(()=>el.classList.remove('show'),ms||2400))}
+let legendPinned=false;function flash(el,ms){if(!el)return;if(el.id==='legend'&&legendPinned){el.classList.add('show','pinned');return}el.classList.add('show');clearTimeout(FLT.get(el));FLT.set(el,setTimeout(()=>{if(!(el.id==='legend'&&legendPinned))el.classList.remove('show')},ms||8000))}
 let lgKey=null;
 function drawLegend(){
-  const P=pal(),el=$('legend');if(lgKey!==layer){lgKey=layer;flash(el,2400)}
+  const P=pal(),el=$('legend');if(lgKey!==layer){lgKey=layer;flash(el,8000)}
   if(layer==='region'){
     let h='<b>Обычный вид · регионы мира</b><div class="sw">';
     for(const k of ['Africa','Americas','Asia','Europe','Oceania'])h+='<span><i style="background:'+P.reg[k]+'"></i>'+REG_RU[k]+'</span>';
@@ -2525,14 +2541,21 @@ function drawLegend(){
     '<div class="lgn"><span><i style="background:'+P.nodata+'"></i>нет данных</span><span>синий — меньше, красный — больше</span></div><div class="src">Источник: '+esc(s.src)+' · встроенный срез, не ежедневное обновление</div>';
 }
 const modeName=id=>id==='region'?'Обычный вид':SPEC[id].n;
+const MODE_PRIMARY=['region','tnow','pop','gdppc','hdi','life','hap','co2','temp'];
+let modeShowAll=false;
 function modesInit(){
-  $('modes').innerHTML=MODES.map(id=>'<button class="opt" data-f="'+id+'" aria-pressed="'+(layer===id)+'">'+esc(modeName(id))+'</button>').join('');
+  const extra=MODES.filter(id=>!MODE_PRIMARY.includes(id));
+  if(!modeShowAll&&layer&&!MODE_PRIMARY.includes(layer))modeShowAll=true;
+  const shown=modeShowAll?MODES:MODE_PRIMARY.filter(id=>MODES.includes(id));
+  $('modes').innerHTML=shown.map(id=>'<button class="opt" data-f="'+id+'" aria-pressed="'+(layer===id)+'">'+esc(modeName(id))+'</button>').join('')+(extra.length?'<button class="opt mode-more" data-more="1" aria-pressed="'+modeShowAll+'">'+(modeShowAll?'Свернуть':'Ещё '+extra.length)+'</button>':'');
   $('modeSel').innerHTML=MODES.map((id,i)=>'<option value="'+id+'">'+(i+1)+'. '+esc(modeName(id))+'</option>').join('');
   $('modeSel').value=layer;
 }
 function setLayer(id){
   layer=id;$('modeSel').value=id;
-  document.querySelectorAll('#modes .opt').forEach(b=>{const on=b.dataset.f===id;b.setAttribute('aria-pressed',String(on));if(on)b.scrollIntoView({block:'nearest',inline:'center'})});
+  if(!MODE_PRIMARY.includes(id))modeShowAll=true;
+  modesInit();
+  document.querySelectorAll('#modes .opt[data-f]').forEach(b=>{const on=b.dataset.f===id;b.setAttribute('aria-pressed',String(on));if(on)b.scrollIntoView({block:'nearest',inline:'center'})});
   drawBase();drawLegend();renderPanel();writeUrl();
   if(id==='tnow')loadTemps();
 }
@@ -2900,7 +2923,8 @@ canvas.addEventListener('pointerleave',()=>{$('tip').hidden=true;if(hover){hover
 canvas.addEventListener('wheel',()=>{stopSpin()},{passive:true});
 $('zin').onclick=()=>{zoomBy(0.75);stopSpin()};
 $('zout').onclick=()=>{zoomBy(1.33);stopSpin()};
-$('legendBtn').onclick=()=>{flash($('legend'),4800);const n=$('mapLayerNote');if(!n.hidden)flash(n,5200)};
+$('legendBtn').onclick=()=>{legendPinned=!legendPinned;$('legendBtn').setAttribute('aria-pressed',String(legendPinned));const el=$('legend');if(legendPinned){el.classList.add('show','pinned');toast('Легенда закреплена')}else{el.classList.remove('pinned');flash(el,8000)}};
+if($('toolsMore'))$('toolsMore').onclick=()=>{const box=document.querySelector('.tools');const on=!box.classList.contains('more-open');box.classList.toggle('more-open',on);$('toolsMore').setAttribute('aria-expanded',String(on));$('toolsMore').setAttribute('aria-pressed',String(on))};
 $('spin').onclick=()=>{controls.autoRotate=!controls.autoRotate;$('spin').setAttribute('aria-pressed',String(controls.autoRotate));if(controls.autoRotate)$('hint').classList.add('off')};
 $('cloudBtn').onclick=()=>{const on=!cloudMesh.visible;cloudMesh.visible=on;$('cloudBtn').setAttribute('aria-pressed',String(on))};
 $('reliefBtn').onclick=()=>setRelief(!reliefEnabled);
@@ -2913,8 +2937,8 @@ $('home').onclick=()=>{camera.up.set(0,1,0);rebuildControls();select(null);const
 let toastTimer=0;
 function toast(message){const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),2400)}
 $('randomCountry').onclick=()=>{const pool=IDS.filter(id=>INFO[id]&&INFO[id].ind&&INFO[id].ll);if(!pool.length)return;const id=pool[Math.floor(Math.random()*pool.length)];select(id,true);toast('Случайная страна: '+cName(id))};
-$('snapshot').onclick=()=>{try{renderer.render(scene,camera);const a=document.createElement('a');a.download='3d-atlas-'+new Date().toISOString().slice(0,10)+'.png';a.href=canvas.toDataURL('image/png');a.click();toast('Снимок глобуса сохранён в PNG')}catch(e){console.error(e);toast('Не удалось сохранить снимок на этом устройстве')}};
-$('modes').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(b)setLayer(b.dataset.f)});
+$('snapshot').onclick=()=>{try{renderer.render(scene,camera);const src=canvas.toDataURL('image/png');const im=new Image();im.onload=()=>{const pad=54,w=im.width,h=im.height+pad,out=document.createElement('canvas');out.width=w;out.height=h;const g=out.getContext('2d');g.fillStyle='#071018';g.fillRect(0,0,w,h);g.drawImage(im,0,0);g.fillStyle='#eaf6ff';g.font='600 18px sans-serif';g.fillText('3D Atlas',16,h-22);g.font='13px sans-serif';g.fillStyle='#9eb4ce';const title=(layer==='region'?'region':((SPEC[layer]&&SPEC[layer].n)||layer))+(selected&&INFO[selected]?(' · '+INFO[selected].n):'');g.fillText(title+' · '+new Date().toLocaleDateString('ru-RU'),200,h-20);const a=document.createElement('a');a.download='3d-atlas.png';a.href=out.toDataURL('image/png');a.click();toast('Снимок с подписью сохранён')};im.src=src}catch(e){console.error(e);toast('Не удалось сохранить снимок')}};
+$('modes').addEventListener('click',e=>{const more=e.target.closest('[data-more]');if(more){modeShowAll=!modeShowAll;modesInit();return}const b=e.target.closest('[data-f]');if(b)setLayer(b.dataset.f)});
 $('modeSel').addEventListener('change',e=>setLayer(e.target.value));
 
 /* search */
@@ -3447,7 +3471,7 @@ Promise.resolve().then(()=>[JSON.parse($('dInfo').textContent),JSON.parse($('dGe
     else{img.addEventListener('load',start,{once:true});img.addEventListener('error',start,{once:true});setTimeout(start,600)}
   })();
   setTimeout(()=>loadTemps(),1500);
-  setTimeout(()=>$('hint').classList.add('off'),3500);
+  setTimeout(()=>{$('hint').classList.remove('off');setTimeout(()=>$('hint').classList.add('off'),6500)},4200);
 }).catch(err=>{$('loading').textContent='Не удалось загрузить данные. Обновите страницу.';$('splashStatus').textContent='Ошибка загрузки. Проверьте подключение и обновите страницу.';console.error(err)});
 })();
 </script>
