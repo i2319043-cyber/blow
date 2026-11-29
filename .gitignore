@@ -9,3 +9,4 @@ google_drive/
 
 # Рантайм-данные сервера (создаются при запуске)
 server/data/
+**/server/data/
