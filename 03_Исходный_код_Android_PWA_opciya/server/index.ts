@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -21,6 +23,7 @@ import {
 import { corridorEngine } from './corridorEngine.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
+import { rateLimit } from './rateLimit.js';
 import {
   configureSessionSecret,
   issueSessionToken,
@@ -33,8 +36,17 @@ const PORT = Number(process.env.API_PORT || 3001);
 const ALLOWED_DURATIONS = new Set(DURATION_OPTIONS.map((d) => d.sec));
 
 const app = express();
+app.set('trust proxy', true);
 app.use(cors());
 app.use(express.json({ limit: '8mb' }));
+
+// Лимиты частоты запросов: вход защищаем от подбора, действия — от флуда.
+const limitAuth = rateLimit({ name: 'auth', limit: 10, windowMs: 5 * 60_000 });
+const limitManagerAuth = rateLimit({ name: 'manager-auth', limit: 5, windowMs: 5 * 60_000 });
+const limitForecast = rateLimit({ name: 'forecast', limit: 60, windowMs: 60_000 });
+const limitQuote = rateLimit({ name: 'corridor', limit: 180, windowMs: 60_000 });
+const limitChat = rateLimit({ name: 'chat', limit: 40, windowMs: 60_000 });
+const limitExport = rateLimit({ name: 'export', limit: 10, windowMs: 60_000 });
 
 /**
  * Личность пользователя: приоритет у подписанного сессионного токена.
@@ -119,7 +131,7 @@ app.get('/api/v1/health', (_req, res) => {
   res.json({ ok: true, app: 'Опция', stage: 1, mode: 'educational_virtual_points', system: getSystemStatus() });
 });
 
-app.post('/api/v1/auth/session', (req, res) => {
+app.post('/api/v1/auth/session', limitAuth, (req, res) => {
   const { displayName, contact, consent152Fz, acceptEduMode } = req.body as {
     displayName?: string;
     contact?: string;
@@ -157,7 +169,7 @@ app.post('/api/v1/auth/session', (req, res) => {
  * Важно: токен даёт только доступ к /api/v1/manager/* и не позволяет менять
  * котировки, исходы, границы коридора или историю — таких эндпоинтов нет.
  */
-app.post('/api/v1/auth/manager-session', (req, res) => {
+app.post('/api/v1/auth/manager-session', limitManagerAuth, (req, res) => {
   const { managerCode } = req.body as { managerCode?: string };
   const expected = process.env.MANAGER_DEMO_CODE || 'DEMO-MANAGER';
   if (typeof managerCode !== 'string' || !safeEqual(managerCode, expected)) {
@@ -199,7 +211,7 @@ app.get('/api/v1/market/:symbol/candles', (req, res) => {
   res.json({ symbol, tf, candles, tick: marketData.getLatestTick(symbol) || null });
 });
 
-app.post('/api/v1/quotes/corridor', (req, res) => {
+app.post('/api/v1/quotes/corridor', limitQuote, (req, res) => {
   const { symbol, durationSec } = req.body as { symbol?: string; durationSec?: number };
   if (!symbol || !durationSec || !ALLOWED_DURATIONS.has(durationSec)) {
     res.status(400).json({ error: 'INVALID_PARAMS', message: 'Некорректный инструмент или срок.' });
@@ -222,7 +234,7 @@ app.post('/api/v1/quotes/corridor', (req, res) => {
   res.json({ quote });
 });
 
-app.post('/api/v1/forecasts', (req, res) => {
+app.post('/api/v1/forecasts', limitForecast, (req, res) => {
   const userId = resolveUserId(req);
   const user = store.getUser(userId);
   if (!user) {
@@ -440,7 +452,23 @@ app.get('/api/v1/forecasts/history', (req, res) => {
   });
 });
 
-app.get('/api/v1/forecasts/export.csv', (req, res) => {
+/**
+ * Экранирование CSV-ячейки: кавычки/переводы строк оборачиваются, а значения,
+ * начинающиеся с =, +, -, @, TAB или CR, префиксуются апострофом — иначе Excel
+ * и Google Sheets выполнят их как формулу (CSV injection).
+ */
+function csvCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  // Числа (включая отрицательные) — всегда как числа: апостроф сломал бы
+  // числовой формат в Excel. Защита нужна только текстовым значениям.
+  if (typeof value === 'number') return String(value);
+  const raw = String(value);
+  const guarded = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r;]/.test(guarded)) return `"${guarded.replace(/"/g, '""')}"`;
+  return guarded;
+}
+
+app.get('/api/v1/forecasts/export.csv', limitExport, (req, res) => {
   const userId = resolveUserId(req);
   const rows = store.getUserForecastHistory(userId);
   const header = [
@@ -476,7 +504,9 @@ app.get('/api/v1/forecasts/export.csv', (req, res) => {
       f.netDelta,
       new Date(f.openedAt).toISOString(),
       f.settledAt ? new Date(f.settledAt).toISOString() : '',
-    ].join(','),
+    ]
+      .map(csvCell)
+      .join(','),
   );
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -563,7 +593,7 @@ app.get('/api/v1/chat/messages', (req, res) => {
   res.json({ messages: store.getChatMessages(userId) });
 });
 
-app.post('/api/v1/chat/messages', (req, res) => {
+app.post('/api/v1/chat/messages', limitChat, (req, res) => {
   const userId = resolveUserId(req);
   const user = store.getUser(userId);
   if (!user) {
@@ -758,6 +788,19 @@ app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, (req, res
   res.status(201).json({ message: msg });
 });
 
+/**
+ * GET /api/v1/manager/chats — список диалогов с непрочитанными счётчиками.
+ * Маршрут присутствует в ТЗ, но раньше отсутствовал в коде; открытие диалога
+ * по-прежнему помечает прочитанным (POST /api/v1/chat/read от клиента).
+ */
+app.get('/api/v1/manager/chats', requireManagerAuth, (_req, res) => {
+  const threads = store.getChatThreads();
+  res.json({
+    threads,
+    totalUnread: threads.reduce((sum, t) => sum + t.unreadForManager, 0),
+  });
+});
+
 app.get('/api/v1/manager/audit-log', requireManagerAuth, (_req, res) => {
   res.json({ auditLog: store.getAuditLog() });
 });
@@ -821,6 +864,36 @@ function runSettlementPass() {
       });
     }
   }
+}
+
+// ============================================================
+// PRODUCTION: раздача собранного dist/ + SPA-fallback
+// В dev-режиме этим занимается Vite (проксирует /api и /ws).
+// ============================================================
+
+const DIST_DIR = path.resolve(process.cwd(), 'dist');
+const isProduction = process.env.NODE_ENV === 'production' || process.env.SERVE_STATIC === '1';
+
+if (isProduction && fs.existsSync(DIST_DIR)) {
+  app.use(
+    express.static(DIST_DIR, {
+      index: false,
+      maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        // service worker и manifest не кэшируем — иначе обновления не доезжают
+        if (/(sw\.js|manifest\.json)$/.test(filePath)) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }),
+  );
+  // SPA-fallback: всё, что не /api и не /ws, отдаём index.html
+  app.get(/^\/(?!api\/|ws$).*/, (_req, res) => {
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+  console.log(`[opciya-api] production: раздаю статику из ${DIST_DIR}`);
+} else if (isProduction) {
+  console.warn(`[opciya-api] production-режим, но ${DIST_DIR} не найден — выполните npm run build`);
 }
 
 // ============================================================
@@ -949,9 +1022,44 @@ async function main() {
   signalEngine.start();
   setInterval(runSettlementPass, 250);
 
-  server.listen(PORT, '127.0.0.1', () => {
-    console.log(`[opciya-api] Listening on http://127.0.0.1:${PORT} (proxied via Vite /api and /ws)`);
+  const host = process.env.API_HOST || (isProduction ? '0.0.0.0' : '127.0.0.1');
+  server.listen(PORT, host, () => {
+    console.log(`[opciya-api] Listening on http://${host}:${PORT}${isProduction ? ' (dist + /api + /ws)' : ' (proxied via Vite /api and /ws)'}`);
   });
+
+  // Аккуратное завершение: закрываем соединения и дописываем стор на диск,
+  // чтобы не потерять последние 300 мс изменений (debounce записи).
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[opciya-api] ${signal} — завершаю работу`);
+    marketData.stop?.();
+    try {
+      signalEngine.stop?.();
+    } catch {
+      // не критично
+    }
+    for (const client of wsClients) {
+      try {
+        client.ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    server.close(() => {
+      store.persistNow();
+      console.log('[opciya-api] остановлено, стор сохранён');
+      process.exit(0);
+    });
+    // Страховка: если соединения не закрылись за 5 с — выходим принудительно
+    setTimeout(() => {
+      store.persistNow();
+      process.exit(0);
+    }, 5_000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 void main();

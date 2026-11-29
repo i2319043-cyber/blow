@@ -113,6 +113,8 @@ export class SignalEngine extends EventEmitter {
   private lastCooldown = new Map<string, number>();
   private bootstrapped = false;
 
+  private settleTimer: NodeJS.Timeout | null = null;
+
   public start() {
     marketData.on('historyBootstrapped', () => {
       this.bootstrapHistoricalSignals();
@@ -128,14 +130,26 @@ export class SignalEngine extends EventEmitter {
     );
 
     // Grade expired pending signals every 2 seconds
-    setInterval(() => {
-      this.settlePendingSignals();
-    }, 2000);
+    if (!this.settleTimer) {
+      this.settleTimer = setInterval(() => {
+        this.settlePendingSignals();
+      }, 2000);
+    }
 
     // Fallback bootstrap if history event already fired
     setTimeout(() => {
       if (!this.bootstrapped) this.bootstrapHistoricalSignals();
     }, 1800);
+  }
+
+  /** Остановка фонового расчёта сигналов (graceful shutdown). */
+  public stop() {
+    if (this.settleTimer) {
+      clearInterval(this.settleTimer);
+      this.settleTimer = null;
+    }
+    marketData.removeAllListeners('historyBootstrapped');
+    marketData.removeAllListeners('candleClosed');
   }
 
   /**

@@ -242,6 +242,28 @@ export class MarketDataHub extends EventEmitter {
   private restPollTimer: NodeJS.Timeout | null = null;
   private ready = false;
 
+  /** Остановка всех таймеров и соединений (graceful shutdown). */
+  public stop() {
+    if (this.demoTimer) {
+      clearInterval(this.demoTimer);
+      this.demoTimer = null;
+    }
+    if (this.restPollTimer) {
+      clearInterval(this.restPollTimer);
+      this.restPollTimer = null;
+    }
+    if (this.krakenWs) {
+      try {
+        this.krakenWs.removeAllListeners();
+        this.krakenWs.terminate();
+      } catch {
+        // ignore
+      }
+      this.krakenWs = null;
+    }
+    this.ready = false;
+  }
+
   /**
    * Задаёт номер запуска (из стора) и сдвигает нумерацию тиков в его диапазон.
    * Вызывается один раз при старте, до первого тика.

@@ -457,3 +457,77 @@ echo '{ битый' > server/data/store.json && touch server/index.ts
 
 **Что ещё остаётся для продакшна:** настоящий вход руководителя (TOTP), отзыв/ротация токенов, PostgreSQL вместо
 файлового стора, Web Push/FCM, сборка APK через Capacitor.
+
+---
+
+## 14. Изменения v3.6 — Этап 4 (часть 1): защита API, прод-режим, маршрут кабинета руководителя
+
+Взята та часть плана «Надёжность, безопасность, продакшн», которая не требует смены хранилища и
+внешних библиотек — сделана целиком и проверена на живом стенде.
+
+### 14.1 Rate limiting (`server/rateLimit.ts` — новый модуль)
+- Скользящее окно по ключу «имя лимита + IP»; при превышении — `429 RATE_LIMITED` с `Retry-After`,
+  заголовками `X-RateLimit-Limit` / `X-RateLimit-Remaining` и текстом для пользователя (клиент показывает как есть).
+- Лимиты: вход `10 / 5 мин`, вход руководителя `5 / 5 мин`, прогноз `60 / мин`, коридор `180 / мин`,
+  чат `40 / мин`, экспорт CSV `10 / мин`. Просроченные бакеты чистятся раз в минуту.
+- Для нескольких инстансов лимитер нужно вынести в Redis — это отмечено в коде.
+
+### 14.2 CSV-экспорт без формульных инъекций (`server/index.ts`)
+- Хелпер `csvCell`: текстовые значения, начинающиеся с `=`, `+`, `-`, `@`, TAB или CR, получают апостроф;
+  ячейки с `,` `"` `;` переводами строк экранируются по RFC 4180.
+- Важная деталь: числовые значения (включая отрицательный `netDelta = -50`) пишутся как числа —
+  иначе Excel показал бы `'-50` текстом. Проверено на реальной выгрузке.
+
+### 14.3 Прод-режим Express (`NODE_ENV=production` или `SERVE_STATIC=1`)
+- Сервер сам раздаёт `dist/` (SPA-fallback для всех путей, кроме `/api/` и `/ws`), кэш статики — 1 час,
+  `sw.js` и `manifest.json` — `no-cache`, чтобы обновления доезжали.
+- Слушает `0.0.0.0` (порт `API_PORT`, по умолчанию 3001) — один процесс отдаёт и интерфейс, и API, и WebSocket.
+- Graceful shutdown по `SIGTERM`/`SIGINT`: закрываются WS-клиенты, останавливаются таймеры
+  (`marketData.stop()`, `signalEngine.stop()`), стор дописывается на диск, процесс выходит с кодом 0
+  (страховка — принудительный выход через 5 с).
+
+### 14.4 `GET /api/v1/manager/chats` — маршрут из ТЗ, которого не было
+- Возвращает список диалогов: пользователь, статус, время и превью последнего сообщения, кто написал
+  последним, число непрочитанных руководителем и `totalUnread` по всем тредам.
+- Данные берутся из `store.getChatThreads()`; права — тот же `requireManagerAuth` (токен + роль MANAGER + 2FA).
+
+### 14.5 Скрытие dev-инструментов из прод-сборки
+- Кнопка «Тест Прил. №2» и симулятор ответа руководителя в чате, а также блок «Готовность к Приложению №2»
+  в кабинете обёрнуты в `import.meta.env.DEV` — в production-сборке их нет, в dev-режиме они остаются для проверки контракта.
+
+### Как проверить
+
+```bash
+cd 03_Исходный_код_Android_PWA_opciya && npm run typecheck && npm run build
+
+# 1) Прод-режим: один процесс отдаёт интерфейс и API
+cd /tmp && rm -rf prodtest && mkdir -p prodtest && cp -r <путь>/dist prodtest/
+cd prodtest && NODE_ENV=production API_PORT=3101 API_HOST=0.0.0.0 npx tsx <путь>/server/index.ts
+curl -sI localhost:3101/                      # 200 text/html
+curl -sI localhost:3101/icon-512.png          # 200 image/png
+curl -s -o /dev/null -w '%{http_code}\n' localhost:3101/cabinet   # 200 (SPA fallback)
+curl -s -o /dev/null -w '%{http_code}\n' localhost:3101/api/unknown # 404
+
+# 2) Лимиты: 11-й вход за 5 минут → 429
+for i in $(seq 1 11); do curl -s -o /dev/null -w '%{http_code} ' -X POST localhost:3101/api/v1/auth/session \
+  -H 'Content-Type: application/json' -d '{"consent152Fz":true,"acceptEduMode":true}'; done; echo
+
+# 3) Кабинет руководителя: список диалогов
+MT=$(curl -s -X POST localhost:5173/api/v1/auth/manager-session -H 'Content-Type: application/json' \
+  -d '{"managerCode":"DEMO-MANAGER"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["sessionToken"])')
+curl -s localhost:5173/api/v1/manager/chats -H "x-session-token: $MT"
+
+# 4) Аккуратное завершение: Ctrl+C / docker stop → в логе «остановлено, стор сохранён»
+```
+
+**Проверено на стенде:** `tsc` — 0 ошибок, `vite build` — успешно.
+- Прод-сервер: `/` → 200 html (1332 байта), `/icon-512.png` → 200 png, `/cabinet` → 200 (fallback),
+  `/api/v1/health` и `/api/v1/providers` → 200, `/api/unknown` → 404; `sw.js` отдаётся с `Cache-Control: no-cache`.
+- Лимиты: 10 успешных входов, 11-й → `429 RATE_LIMITED`, `Retry-After: 300`, `X-RateLimit-Remaining: 0`.
+- `GET /api/v1/manager/chats` → 2 треда, превью и счётчики непрочитанных на месте.
+- Graceful shutdown по SIGTERM: лог `SIGTERM — завершаю работу` → `остановлено, стор сохранён`, `store.json` валиден.
+- CSV: заголовок и строки корректны, отрицательный `netDelta` остаётся числом `-50`.
+
+**Что осталось из Этапа 4:** перевод хранилища на SQLite WAL → PostgreSQL (слой репозиториев, append-only триггеры),
+серверная очистка EXIF/загрузка файлов через `sharp` + magic bytes, полноценный JWT с refresh-ротацией,
+zod-валидация входных схем, Helmet/CSP.

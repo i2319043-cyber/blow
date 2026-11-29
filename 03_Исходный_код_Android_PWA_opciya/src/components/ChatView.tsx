@@ -210,23 +210,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowMgrSim((v) => !v)}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
-            showMgrSim
-              ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200'
-              : 'bg-[#131C31] border-slate-700 text-slate-400 hover:text-slate-200'
-          }`}
-          title="Тестовый ответ через API Приложения №2"
-        >
-          <Wrench className="w-3 h-3" />
-          Тест Прил. №2
-        </button>
+        {import.meta.env.DEV && (
+          <button
+            type="button"
+            onClick={() => setShowMgrSim((v) => !v)}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+              showMgrSim
+                ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200'
+                : 'bg-[#131C31] border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+            title="Тестовый ответ через API Приложения №2"
+          >
+            <Wrench className="w-3 h-3" />
+            Тест Прил. №2
+          </button>
+        )}
       </div>
 
-      {/* Optional App #2 Manager Reply Simulator */}
-      {showMgrSim && (
+      {/* Dev-only: симулятор ответа Приложения №2 */}
+      {import.meta.env.DEV && showMgrSim && (
         <div className="px-3 py-2 bg-indigo-950/50 border-b border-indigo-800/60 space-y-1.5">
           <div className="text-[10px] font-bold text-indigo-300">
             Проверка канала Приложения №2 → <code>POST /api/v1/manager/chats/{userId}/messages</code>

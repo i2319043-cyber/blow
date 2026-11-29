@@ -516,7 +516,8 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
         </div>
       </section>
 
-      {/* App #2 Manager API Contract Verification */}
+      {/* Dev-only: проверка контракта Manager API (в прод-сборке не показываем) */}
+      {import.meta.env.DEV && (
       <section className="bg-[#131C31] border border-indigo-900/60 rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-xs font-bold text-indigo-300">
@@ -573,6 +574,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
           </div>
         )}
       </section>
+      )}
 
       {/* Active Sessions & Security */}
       <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">

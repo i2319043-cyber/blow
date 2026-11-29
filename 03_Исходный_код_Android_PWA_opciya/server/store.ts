@@ -621,6 +621,53 @@ class AppStore {
     return msg;
   }
 
+  /**
+   * Список диалогов для кабинета руководителя (ТЗ: GET /api/v1/manager/chats).
+   * Возвращает последнее сообщение, время, кто написал последним и число
+   * непрочитанных руководителем — без полного тела истории.
+   */
+  public getChatThreads(): Array<{
+    userId: string;
+    displayName: string;
+    status: UserStatus;
+    lastMessageAt: number;
+    lastMessagePreview: string;
+    lastSenderRole: UserRole;
+    unreadForManager: number;
+    total: number;
+  }> {
+    const byUser = new Map<string, ChatMessage[]>();
+    for (const m of this.data.chatMessages) {
+      const list = byUser.get(m.threadUserId) ?? [];
+      list.push(m);
+      byUser.set(m.threadUserId, list);
+    }
+
+    const threads = [];
+    for (const [userId, messages] of byUser) {
+      messages.sort((a, b) => a.createdAt - b.createdAt);
+      const last = messages[messages.length - 1];
+      const user = this.getUser(userId);
+      const preview = last.attachment
+        ? `📎 ${last.bodyText || 'Вложение'}`
+        : last.bodyText;
+      threads.push({
+        userId,
+        displayName: user?.displayName ?? 'Неизвестный участник',
+        status: (user?.status ?? 'ACTIVE') as UserStatus,
+        lastMessageAt: last.createdAt,
+        lastMessagePreview: preview.slice(0, 120),
+        lastSenderRole: last.senderRole,
+        unreadForManager: messages.filter(
+          (m) => m.senderRole === 'USER' && m.status !== 'READ',
+        ).length,
+        total: messages.length,
+      });
+    }
+
+    return threads.sort((a, b) => b.lastMessageAt - a.lastMessageAt);
+  }
+
   public markChatRead(threadUserId: string, readerRole: UserRole): number {
     const now = Date.now();
     let updated = 0;
