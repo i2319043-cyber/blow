@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { SqliteStore } from './db.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
@@ -21,6 +22,13 @@ const DATA_DIR = path.resolve(process.cwd(), 'server/data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 const STORE_TMP_PATH = path.join(DATA_DIR, 'store.json.tmp');
 const STORE_BAK_PATH = path.join(DATA_DIR, 'store.json.bak');
+const DB_PATH = path.join(DATA_DIR, 'store.sqlite');
+
+/**
+ * Бэкенд хранения: `sqlite` (по умолчанию, Этап 4) или `json` (прежний способ).
+ * Переключается переменной STORE_BACKEND — удобно для отката и сравнения.
+ */
+const STORE_BACKEND: 'sqlite' | 'json' = process.env.STORE_BACKEND === 'json' ? 'json' : 'sqlite';
 
 interface PersistedData {
   users: UserAccount[];
@@ -64,11 +72,41 @@ class AppStore {
   /** Последний успешно записанный (валидный) снимок — источник бэкапа. */
   private lastPayload: string | null = null;
   private lastBackupAt = 0;
+  /** SQLite-хранилище (null в json-режиме или при недоступности) */
+  private sqlite: SqliteStore | null = null;
+  private backend: 'sqlite' | 'json' = 'json';
 
   constructor() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
 
-    const loaded = this.readStoreFile(STORE_PATH) ?? this.readStoreFile(STORE_BAK_PATH);
+    let loaded: PersistedData | null = null;
+
+    if (STORE_BACKEND === 'sqlite') {
+      try {
+        this.sqlite = new SqliteStore(DB_PATH);
+        this.backend = 'sqlite';
+        const fromDb = this.sqlite.load();
+        if (fromDb) {
+          loaded = fromDb as PersistedData;
+        } else {
+          // Первый запуск в SQLite: переносим данные из прежнего store.json
+          const fromJson = this.readStoreFile(STORE_PATH) ?? this.readStoreFile(STORE_BAK_PATH);
+          if (fromJson) {
+            console.log('[store] миграция store.json → SQLite: данные перенесены');
+            loaded = fromJson;
+          }
+        }
+      } catch (err) {
+        console.error('[store] SQLite недоступен, откат на JSON:', (err as Error).message);
+        this.sqlite = null;
+        this.backend = 'json';
+      }
+    }
+
+    if (!loaded) {
+      loaded = this.readStoreFile(STORE_PATH) ?? this.readStoreFile(STORE_BAK_PATH);
+    }
+
     if (loaded) {
       this.data = loaded;
     } else {
@@ -227,6 +265,15 @@ class AppStore {
    * падение процесса посреди записи не оставляет «полузаписанный» JSON.
    */
   public persistNow() {
+    if (this.backend === 'sqlite' && this.sqlite) {
+      try {
+        this.sqlite.save(this.data as unknown as Parameters<SqliteStore['save']>[0]);
+        return;
+      } catch (err) {
+        console.error('[store] SQLite save error:', err);
+        return;
+      }
+    }
     try {
       const payload = JSON.stringify(this.data, null, 2);
       const fd = fs.openSync(STORE_TMP_PATH, 'w');
@@ -262,6 +309,19 @@ class AppStore {
     } catch (err) {
       console.error('[store] save error:', err);
     }
+  }
+
+  /** Диагностика хранилища для /api/v1/health и тестов. */
+  public storageInfo() {
+    if (this.backend === 'sqlite' && this.sqlite) {
+      return { backend: 'sqlite' as const, path: DB_PATH, ...this.sqlite.stats() };
+    }
+    return {
+      backend: 'json' as const,
+      path: STORE_PATH,
+      sizeBytes: fs.existsSync(STORE_PATH) ? fs.statSync(STORE_PATH).size : 0,
+      backupExists: fs.existsSync(STORE_BAK_PATH),
+    };
   }
 
   /** Номер текущего запуска сервера (используется для монотонных тиков). */

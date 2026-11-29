@@ -146,7 +146,14 @@ function getSystemStatus(): SystemStatus {
 // ============================================================
 
 app.get('/api/v1/health', (_req, res) => {
-  res.json({ ok: true, app: 'Опция', stage: 1, mode: 'educational_virtual_points', system: getSystemStatus() });
+  res.json({
+    ok: true,
+    app: 'Опция',
+    stage: 1,
+    mode: 'educational_virtual_points',
+    system: getSystemStatus(),
+    storage: store.storageInfo(),
+  });
 });
 
 app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (req, res) => {

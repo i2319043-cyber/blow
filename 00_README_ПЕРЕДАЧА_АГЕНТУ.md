@@ -654,3 +654,61 @@ NODE_ENV=production npm start   # + Content-Security-Policy и HSTS
 **Осталось из Этапа 4:** миграция `store.json` → SQLite WAL (слой репозиториев, append-only триггеры,
 совместимость схемы с PostgreSQL 16) и полноценный JWT с refresh-ротацией вместо текущих подписанных
 сессионных токенов.
+
+---
+
+## 17. Изменения v3.9 — Этап 4 (часть 3): SQLite WAL + append-only триггеры
+
+Хранилище переведено с полной перезаписи `store.json` на SQLite (встроенный `node:sqlite`,
+без нативных зависимостей). JSON-режим остался для отката и как источник миграции.
+
+### 17.1 Что появилось (`server/db.ts` — новый модуль)
+- Файл `server/data/store.sqlite` в режиме **WAL**, `synchronous=NORMAL`, `foreign_keys=ON`.
+- Таблицы: `app_meta`, `users`, `user_sessions`, `balance_ledger`, `forecasts`, `signals`,
+  `signal_evicted`, `chat_messages`, `admin_audit_log` + индексы по пользователю и треду чата.
+- `balance_ledger` и `admin_audit_log` защищены **триггерами**: `UPDATE` и `DELETE` аварийно
+  прерываются на уровне СУБД (`append-only: UPDATE запрещён`) — то же требование, что в ТЗ для PostgreSQL.
+- Запись снимка — одна транзакция `BEGIN IMMEDIATE … COMMIT`: либо применяется целиком, либо откатывается.
+  Мутируемые таблицы перезаписываются, журналы только дозаписываются (`INSERT OR IGNORE`), поэтому
+  существующие строки ledger/audit не переписываются никогда.
+
+### 17.2 Миграция и откат
+- При первом старте с SQLite: если база пуста, данные автоматически переносятся из прежнего
+  `store.json` (`[store] миграция store.json → SQLite: данные перенесены`).
+- Переменная `STORE_BACKEND=json` возвращает прежнее поведение (атомарная запись JSON с бэкапом),
+  `STORE_BACKEND=sqlite` (по умолчанию) — новое. При ошибке открытия базы сервер сам откатывается на JSON.
+- `GET /api/v1/health` теперь отдаёт блок `storage`: бэкенд, режим журнала, число строк по таблицам,
+  число активных append-only триггеров.
+
+### 17.3 Что честно остаётся
+- Полезная нагрузка сущностей (кроме ledger и audit) хранится в JSON-колонке `payload`:
+  таблицы нормализованы «сущность = строка», но не до конца по колонкам.
+- Полная типизированная схема под PostgreSQL 16 + TimescaleDB (с `market_ticks`/`candles`),
+  `SELECT … FOR UPDATE` при списании и вынос лимитера в Redis — следующий этап.
+
+### Как проверить
+
+```bash
+cd 03_Исходный_код_Android_PWA_opciya && npm run typecheck && npm run dev
+curl -s localhost:5173/api/v1/health | python3 -m json.tool | sed -n '/storage/,/}/p'
+ls -l server/data/            # store.sqlite, store.sqlite-wal, store.sqlite-shm
+
+# Append-only на уровне СУБД
+node -e "
+const {DatabaseSync}=require('node:sqlite');
+const db=new DatabaseSync('server/data/store.sqlite');
+const r=db.prepare('SELECT id FROM balance_ledger LIMIT 1').get();
+try { db.exec('UPDATE balance_ledger SET delta=999 WHERE id='+r.id); } catch(e){ console.log(e.message); }
+try { db.exec('DELETE FROM balance_ledger WHERE id='+r.id); } catch(e){ console.log(e.message); }
+db.close();"
+# → append-only: UPDATE запрещён / append-only: DELETE запрещён
+
+STORE_BACKEND=json npm run dev    # откат на прежнее хранилище
+```
+
+**Проверено на стенде:** `tsc` — 0 ошибок.
+- Миграция: `store.json` (790 КБ) → SQLite, в логе `[store] миграция store.json → SQLite: данные перенесены`.
+- `/api/v1/health → storage`: `backend: sqlite`, `journalMode: wal`, 3 пользователя, 7 записей ledger,
+  630 сигналов, 3 сообщения чата, 4 append-only триггера.
+- Триггеры: `UPDATE`/`DELETE` по `balance_ledger` и `admin_audit_log` прерываются с `append-only: … запрещён`.
+- Перезапуск сервера: данные на месте (3 пользователя, 7 ledger, 630 сигналов), `bootSeq` продолжает расти.
