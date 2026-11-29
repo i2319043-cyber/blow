@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
@@ -18,6 +19,8 @@ import {
 
 const DATA_DIR = path.resolve(process.cwd(), 'server/data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
+const STORE_TMP_PATH = path.join(DATA_DIR, 'store.json.tmp');
+const STORE_BAK_PATH = path.join(DATA_DIR, 'store.json.bak');
 
 interface PersistedData {
   users: UserAccount[];
@@ -37,6 +40,15 @@ interface PersistedData {
   auditLog: AdminAuditEntry[];
   nextLedgerId: number;
   nextAuditId: number;
+  /**
+   * Номер запуска сервера. Растёт при каждом старте и попадает в идентификаторы
+   * тиков, чтобы нумерация не «сбрасывалась» после перезапуска.
+   */
+  meta?: {
+    bootSeq: number;
+    /** Секрет HMAC для сессионных токенов (генерируется один раз). */
+    sessionSecret?: string;
+  };
 }
 
 /** Счётчик исходов сигналов (используется для агрегатов вне окна ленты) */
@@ -49,25 +61,58 @@ export interface SignalCounter {
 class AppStore {
   private data: PersistedData;
   private saveTimer: NodeJS.Timeout | null = null;
+  /** Последний успешно записанный (валидный) снимок — источник бэкапа. */
+  private lastPayload: string | null = null;
+  private lastBackupAt = 0;
 
   constructor() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (fs.existsSync(STORE_PATH)) {
-      try {
-        const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-        this.data = JSON.parse(raw) as PersistedData;
-        if (!this.data.signalEvicted) {
-          this.data.signalEvicted = { byStrategy: {}, bySymbol: {} };
-        }
-        if (!Array.isArray(this.data.users) || this.data.users.length === 0) {
-          this.data = this.createInitialData();
-        }
-      } catch {
-        this.data = this.createInitialData();
-      }
+
+    const loaded = this.readStoreFile(STORE_PATH) ?? this.readStoreFile(STORE_BAK_PATH);
+    if (loaded) {
+      this.data = loaded;
     } else {
       this.data = this.createInitialData();
       this.persistNow();
+    }
+
+    // Каждый старт получает новый номер — идентификаторы тиков остаются
+    // монотонными и после перезапуска сервера.
+    const prevBoot = this.data.meta?.bootSeq ?? 0;
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 0 }), bootSeq: prevBoot + 1 };
+    this.persistNow();
+
+    // Секрет сессий должен существовать до первого запроса
+    this.getSessionSecret();
+  }
+
+  /**
+   * Читает файл стора и валидирует его. Битый JSON — не повод терять данные:
+   * пробуем бэкап, и только если и он нечитаем, начинаем с чистого состояния.
+   */
+  private readStoreFile(file: string): PersistedData | null {
+    if (!fs.existsSync(file)) return null;
+    try {
+      const raw = fs.readFileSync(file, 'utf-8');
+      if (!raw.trim()) return null;
+      const parsed = JSON.parse(raw) as PersistedData;
+      if (!Array.isArray(parsed.users) || parsed.users.length === 0) return null;
+      if (!parsed.signalEvicted) parsed.signalEvicted = { byStrategy: {}, bySymbol: {} };
+      if (!Array.isArray(parsed.ledger)) parsed.ledger = [];
+      if (!Array.isArray(parsed.forecasts)) parsed.forecasts = [];
+      if (!Array.isArray(parsed.signals)) parsed.signals = [];
+      if (!parsed.sessions || typeof parsed.sessions !== 'object') parsed.sessions = {};
+      if (!Array.isArray(parsed.chatMessages)) parsed.chatMessages = [];
+      if (!Array.isArray(parsed.auditLog)) parsed.auditLog = [];
+      if (file !== STORE_PATH) {
+        console.warn(`[store] основное хранилище нечитаемо — восстановлено из ${path.basename(file)}`);
+      }
+      // Бэкап делается только из валидных снимков — запоминаем загруженный
+      this.lastPayload = raw;
+      return parsed;
+    } catch (err) {
+      console.error(`[store] не удалось прочитать ${path.basename(file)}:`, (err as Error).message);
+      return null;
     }
   }
 
@@ -176,12 +221,66 @@ class AppStore {
     }, 300);
   }
 
+  /**
+   * Атомарная запись: сначала во временный файл + fsync, затем rename поверх
+   * основного. Прежнее содержимое сохраняется как store.json.bak, поэтому
+   * падение процесса посреди записи не оставляет «полузаписанный» JSON.
+   */
   public persistNow() {
     try {
-      fs.writeFileSync(STORE_PATH, JSON.stringify(this.data, null, 2), 'utf-8');
+      const payload = JSON.stringify(this.data, null, 2);
+      const fd = fs.openSync(STORE_TMP_PATH, 'w');
+      try {
+        fs.writeFileSync(fd, payload, 'utf-8');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+
+      // Бэкап пишем из последнего ЗАВЕДОМО валидного снимка (а не из файла на
+      // диске: он может оказаться повреждённым). Не чаще раза в 30 секунд.
+      const now = Date.now();
+      if (this.lastPayload && now - this.lastBackupAt > 30_000) {
+        try {
+          const bakTmp = `${STORE_BAK_PATH}.tmp`;
+          const bfd = fs.openSync(bakTmp, 'w');
+          try {
+            fs.writeFileSync(bfd, this.lastPayload, 'utf-8');
+            fs.fsyncSync(bfd);
+          } finally {
+            fs.closeSync(bfd);
+          }
+          fs.renameSync(bakTmp, STORE_BAK_PATH);
+          this.lastBackupAt = now;
+        } catch (err) {
+          console.warn('[store] не удалось обновить бэкап:', (err as Error).message);
+        }
+      }
+
+      fs.renameSync(STORE_TMP_PATH, STORE_PATH);
+      this.lastPayload = payload;
     } catch (err) {
       console.error('[store] save error:', err);
     }
+  }
+
+  /** Номер текущего запуска сервера (используется для монотонных тиков). */
+  public getBootSeq(): number {
+    return this.data.meta?.bootSeq ?? 1;
+  }
+
+  /**
+   * Секрет HMAC для сессионных токенов. Генерируется один раз и живёт в сторе;
+   * env `SESSION_SECRET` имеет приоритет (например, для нескольких инстансов).
+   */
+  public getSessionSecret(): string {
+    const fromEnv = process.env.SESSION_SECRET;
+    if (fromEnv && fromEnv.length >= 16) return fromEnv;
+    if (this.data.meta?.sessionSecret) return this.data.meta.sessionSecret;
+    const generated = crypto.randomBytes(32).toString('hex');
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), sessionSecret: generated };
+    this.persistNow();
+    return generated;
   }
 
   public getUsers(): UserAccount[] {

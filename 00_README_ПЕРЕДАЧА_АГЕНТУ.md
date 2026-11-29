@@ -372,3 +372,88 @@ curl -s -X POST localhost:5173/api/v1/quotes/corridor \
 - Коридор в `DEMO_SIM`: EUR/USD 60с/300с/900с доступен (hw 0.8/1.8/3.0), 30с недоступен (уже спреда), BTC доступен на всех сроках, XAU только 900с.
 
 **Что осталось для настоящей калибровки:** накопить живую историю с Kraken (сессия ≥ нескольких суток), запустить `npm run calibrate:quantiles` в режиме `LIVE_FREE` с подключённым WS — файл получит `quality: LIVE` и значения сразу начнут применяться без правок кода.
+
+---
+
+## 13. Изменения v3.5 — усиление Этапа 1: иконки, атомарное хранилище, идентификация
+
+### 13.1 PNG-иконки 192/512 (закрыт давний остаток Этапа 1)
+- Сгенерированы из фирменной геометрии `icon.svg`: `public/icon-192.png`, `public/icon-512.png` (purpose `any`),
+  `public/icon-maskable-192.png`, `public/icon-maskable-512.png` (purpose `maskable`, полноэкранный фон и контент в safe zone),
+  `public/apple-touch-icon.png` (180 px).
+- `manifest.json` содержит все пять записей + прежний SVG; в `index.html` добавлены PNG-иконка и apple-touch-icon.
+- `sw.js`: PNG добавлены в `SHELL_ASSETS`, версия кэша поднята до `opciya-pwa-v3` (старый кэш очищается при активации).
+
+### 13.2 Атомарная запись хранилища (`server/store.ts`)
+- Запись идёт в `store.json.tmp` + `fsync` → `rename` поверх основного файла: падение посреди записи больше не оставляет
+  «полузаписанный» JSON.
+- Бэкап `store.json.bak` формируется из последнего **заведомо валидного** снимка (не из файла на диске — он мог быть повреждён),
+  не чаще раза в 30 секунд.
+- При старте: основной файл → при ошибке чтения/парсинга → бэкап → и только потом чистое начальное состояние.
+  В логах видно, что именно произошло (`[store] основное хранилище нечитаемо — восстановлено из store.json.bak`).
+- Отсутствующие секции старых файлов (ledger, forecasts, signals, sessions, chat, audit, `signalEvicted`) доливаются при загрузке.
+
+### 13.3 Сквозная нумерация тиков (`server/store.ts`, `server/marketData.ts`)
+- В сторе появилось `meta.bootSeq` — номер запуска сервера, растёт при каждом старте.
+- `marketData.setBootSeq(n)` сдвигает счётчик тиков в диапазон `n × 1 000 000`, поэтому `tickId` монотонен и после
+  перезапуска (раньше он начинался заново с 100000).
+- Номер запуска отдаётся в `SystemStatus.bootSeq` (диагностика в UI/API).
+
+### 13.4 Подписанные сессии вместо доверия заголовкам (`server/session.ts` — новый модуль)
+- Раньше личность определялась заголовками `x-user-id`, а роль руководителя — `x-manager-role` + `x-manager-2fa`,
+  то есть клиент мог назваться кем угодно. Теперь сервер выдаёт **HMAC-SHA256-токен** (`base64url(payload).hex(sig)`),
+  и все проверки идут по подписи с `timingSafeEqual`.
+- `POST /api/v1/auth/session` возвращает `sessionToken` и `sessionExpiresAt` (TTL 12 ч); клиент хранит токен и отправляет
+  `Authorization: Bearer …` / `x-session-token`.
+- `POST /api/v1/auth/manager-session` выдаёт токен руководителя (роль `MANAGER` + `mfa: true`, TTL 2 ч) по коду
+  `MANAGER_DEMO_CODE` (по умолчанию `DEMO-MANAGER`, сравнение за постоянное время). Это стенд: реального входа
+  руководителя и TOTP пока нет, но транспорт и проверка подписи уже правильные.
+- WebSocket: токен передаётся в `?token=` (заголовки в WS недоступны); роль `MANAGER` из query больше не принимается.
+  В снапшот добавлены `userId` и `role`, чтобы клиент видел, кем он подключился.
+- Секрет HMAC хранится в `store.json` (`meta.sessionSecret`), поэтому токены переживают перезапуск; env `SESSION_SECRET`
+  имеет приоритет (несколько инстансов / CI).
+- Совместимость: `ALLOW_LEGACY_IDENTITY=0` включает строгий режим — незащищённые заголовки игнорируются полностью;
+  по умолчанию они разрешены как fallback для стенда, и в лог один раз пишется предупреждение.
+
+### Как проверить
+
+```bash
+cd 03_Исходный_код_Android_PWA_opciya && npm run typecheck && npm run build && npm run dev
+
+# 1) Иконки
+curl -sI localhost:5173/icon-512.png | head -3          # 200 image/png
+curl -s localhost:5173/manifest.json | python3 -m json.tool | head -20
+
+# 2) Токен вместо заголовков
+TOKEN=$(curl -s -X POST localhost:5173/api/v1/auth/session -H 'Content-Type: application/json' \
+  -d '{"contact":"igor@opciya.local","consent152Fz":true,"acceptEduMode":true}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["sessionToken"])')
+curl -s localhost:5173/api/v1/account/me -H "x-session-token: $TOKEN"      # правильный пользователь
+curl -s localhost:5173/api/v1/account/me -H "x-session-token: ${TOKEN}x"   # подпись не сходится
+
+# 3) Руководитель
+MT=$(curl -s -X POST localhost:5173/api/v1/auth/manager-session -H 'Content-Type: application/json' \
+  -d '{"managerCode":"DEMO-MANAGER"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["sessionToken"])')
+curl -s localhost:5173/api/v1/manager/users -H "x-session-token: $MT"      # 200
+curl -s -o /dev/null -w '%{http_code}\n' localhost:5173/api/v1/manager/users \
+  -H 'x-manager-role: MANAGER' -H 'x-manager-2fa: verified'                 # 403 при ALLOW_LEGACY_IDENTITY=0
+
+# 4) Строгий режим
+ALLOW_LEGACY_IDENTITY=0 npm run dev
+
+# 5) Восстановление хранилища: испортить JSON и перезапустить
+echo '{ битый' > server/data/store.json && touch server/index.ts
+# в логе: «[store] основное хранилище нечитаемо — восстановлено из store.json.bak»
+```
+
+**Проверено на стенде:** `tsc` — 0 ошибок, `vite build` — успешно.
+- Иконки: все пять PNG отдаются с типом `image/png` (17 КБ / 50 КБ / 11 КБ / 35 КБ / 10 КБ), манифест валиден.
+- Токены: сессия 167 символов, `account/me` по токену возвращает нужного пользователя; подделанная подпись → отказ
+  (`tokenInvalidReason: BAD_SIGNATURE`), руководитель по заголовкам в строгом режиме → 403, по токену → 200 (3 пользователя).
+- WebSocket: подключение с токеном даёт `userId` из подписи (`usr-ed56f277`), а `?userId=usr-demo-002&role=MANAGER`
+  в строгом режиме игнорируется (`usr-demo-001`, роль `USER`).
+- Прогноз по токену: коридор EUR/USD 300 с → прогноз `CORRIDOR`, ставка 50, баланс 10000 → 9950.
+- Хранилище: битый `store.json` при старте → восстановление из `.bak`, бэкап остался валидным (не затёрт мусором),
+  `bootSeq` вырос, тики продолжились с `15 100 000`, а не с 100 000.
+
+**Что ещё остаётся для продакшна:** настоящий вход руководителя (TOTP), отзыв/ротация токенов, PostgreSQL вместо
+файлового стора, Web Push/FCM, сборка APK через Capacitor.

@@ -224,7 +224,12 @@ export class MarketDataHub extends EventEmitter {
   /** «Подозрительные» тики, ожидающие подтверждения следующим тиком */
   private spikeGuard = new Map<string, { mid: number; ts: number }>();
 
-  private tickSeq = 100000;
+  /**
+   * Сквозная нумерация тиков. База = номер запуска сервера × 1e6, поэтому
+   * после рестарта идентификаторы не «сбрасываются» и остаются монотонными.
+   */
+  private tickSeq = 1_100_000;
+  private bootSeq = 1;
   private latestTicks = new Map<string, MarketTick>();
   private openPrice24h = new Map<string, number>();
   private candles1m = new Map<string, Candle[]>();
@@ -236,6 +241,20 @@ export class MarketDataHub extends EventEmitter {
   private demoTimer: NodeJS.Timeout | null = null;
   private restPollTimer: NodeJS.Timeout | null = null;
   private ready = false;
+
+  /**
+   * Задаёт номер запуска (из стора) и сдвигает нумерацию тиков в его диапазон.
+   * Вызывается один раз при старте, до первого тика.
+   */
+  public setBootSeq(bootSeq: number) {
+    const seq = Number.isFinite(bootSeq) && bootSeq > 0 ? Math.floor(bootSeq) : 1;
+    this.bootSeq = seq;
+    this.tickSeq = seq * 1_000_000 + 100_000;
+  }
+
+  public getBootSeq(): number {
+    return this.bootSeq;
+  }
 
   public async start() {
     if (this.ready) return;

@@ -1,5 +1,14 @@
-const CACHE_NAME = 'opciya-pwa-v2';
-const SHELL_ASSETS = ['/', '/manifest.json', '/icon.svg'];
+const CACHE_NAME = 'opciya-pwa-v3';
+const SHELL_ASSETS = [
+  '/',
+  '/manifest.json',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
+  '/apple-touch-icon.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

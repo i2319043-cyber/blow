@@ -21,6 +21,13 @@ import {
 import { corridorEngine } from './corridorEngine.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
+import {
+  configureSessionSecret,
+  issueSessionToken,
+  safeEqual,
+  tokenFromRequest,
+  verifySessionToken,
+} from './session.js';
 
 const PORT = Number(process.env.API_PORT || 3001);
 const ALLOWED_DURATIONS = new Set(DURATION_OPTIONS.map((d) => d.sec));
@@ -29,10 +36,34 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '8mb' }));
 
-// Helper to resolve active user from header (simulated JWT sub for Stage 1 prototype)
+/**
+ * Личность пользователя: приоритет у подписанного сессионного токена.
+ * Незащищённый заголовок `x-user-id` остаётся только как совместимый режим
+ * для отладки/стенда и отключается переменной ALLOW_LEGACY_IDENTITY=0.
+ */
+const LEGACY_IDENTITY_ALLOWED = process.env.ALLOW_LEGACY_IDENTITY !== '0';
+let legacyIdentityWarned = false;
+
+function warnLegacyIdentity() {
+  if (legacyIdentityWarned) return;
+  legacyIdentityWarned = true;
+  console.warn(
+    '[auth] запрос без сессионного токена — используется незащищённый x-user-id ' +
+      '(ALLOW_LEGACY_IDENTITY=0 отключает этот режим)',
+  );
+}
+
 function resolveUserId(req: express.Request): string {
-  const hdr = req.header('x-user-id');
-  if (hdr && store.getUser(hdr)) return hdr;
+  const verified = verifySessionToken(tokenFromRequest(req));
+  if (verified.ok && store.getUser(verified.payload.sub)) return verified.payload.sub;
+
+  if (LEGACY_IDENTITY_ALLOWED) {
+    const hdr = req.header('x-user-id');
+    if (hdr && store.getUser(hdr)) {
+      warnLegacyIdentity();
+      return hdr;
+    }
+  }
   return store.getDefaultUser().id;
 }
 
@@ -69,6 +100,7 @@ function getSystemStatus(): SystemStatus {
     forceStale: marketData.forceStale,
     forceClosed: marketData.forceClosed,
     autoFallback: marketData.autoFallback,
+    bootSeq: marketData.getBootSeq(),
     lastTickAgeMs: marketData.getMaxTickAgeMs(),
     tickStaleAfterMs: TICK_STALE_AFTER_MS,
     spikesFiltered: marketData.spikesFiltered,
@@ -106,10 +138,42 @@ app.post('/api/v1/auth/session', (req, res) => {
       ? store.registerOrLogin(displayName || 'Участник', contact)
       : store.getDefaultUser();
 
+  const session = issueSessionToken(user.id, user.role === 'MANAGER' ? 'MANAGER' : 'USER', {
+    mfa: user.role === 'MANAGER',
+  });
   res.json({
     user,
     balance: store.getBalance(user.id),
     lockedStake: store.getLockedStake(user.id),
+    sessionToken: session.token,
+    sessionExpiresAt: session.payload.exp,
+  });
+});
+
+/**
+ * Выдача токена руководителя для Приложения №2 (Этап 2).
+ * На стенде код задаётся переменной MANAGER_DEMO_CODE (по умолчанию DEMO-MANAGER);
+ * в продакшне здесь должен быть реальный вход руководителя + TOTP.
+ * Важно: токен даёт только доступ к /api/v1/manager/* и не позволяет менять
+ * котировки, исходы, границы коридора или историю — таких эндпоинтов нет.
+ */
+app.post('/api/v1/auth/manager-session', (req, res) => {
+  const { managerCode } = req.body as { managerCode?: string };
+  const expected = process.env.MANAGER_DEMO_CODE || 'DEMO-MANAGER';
+  if (typeof managerCode !== 'string' || !safeEqual(managerCode, expected)) {
+    res.status(401).json({
+      error: 'MANAGER_CODE_INVALID',
+      message: 'Неверный код доступа руководителя.',
+    });
+    return;
+  }
+  const ttlMs = 2 * 60 * 60 * 1000; // 2 часа
+  const session = issueSessionToken('mgr-demo-001', 'MANAGER', { mfa: true, ttlMs });
+  res.json({
+    sessionToken: session.token,
+    sessionExpiresAt: session.payload.exp,
+    role: 'MANAGER',
+    note: 'Демо-стенд: код берётся из MANAGER_DEMO_CODE, реальный вход руководителя не реализован.',
   });
 });
 
@@ -568,17 +632,38 @@ app.post('/api/v1/system/mode', (req, res) => {
 // NB: Эндпоинтов изменения котировок, исходов, границ и истории НЕ СУЩЕСТВУЕТ.
 // ============================================================
 
+/**
+ * Доступ к кабинету руководителя.
+ * Основной путь — подписанный токен с ролью MANAGER и подтверждённой 2FA.
+ * Незащищённые заголовки принимаются только в legacy-режиме (стенд/отладка).
+ */
 function requireManagerAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const role = req.header('x-manager-role');
-  const totpOk = req.header('x-manager-2fa');
-  if (role !== 'MANAGER' || totpOk !== 'verified') {
-    res.status(403).json({
-      error: 'MANAGER_2FA_REQUIRED',
-      message: 'Доступ к /api/v1/manager/* требует роль MANAGER и подтверждённую 2FA (TOTP).',
-    });
+  const verified = verifySessionToken(tokenFromRequest(req));
+  if (verified.ok) {
+    if (verified.payload.role !== 'MANAGER' || !verified.payload.mfa) {
+      res.status(403).json({
+        error: 'MANAGER_2FA_REQUIRED',
+        message: 'Доступ к /api/v1/manager/* требует роль MANAGER и подтверждённую 2FA (TOTP).',
+      });
+      return;
+    }
+    next();
     return;
   }
-  next();
+
+  const role = req.header('x-manager-role');
+  const totpOk = req.header('x-manager-2fa');
+  if (LEGACY_IDENTITY_ALLOWED && role === 'MANAGER' && totpOk === 'verified') {
+    warnLegacyIdentity();
+    next();
+    return;
+  }
+
+  res.status(403).json({
+    error: 'MANAGER_2FA_REQUIRED',
+    message: 'Доступ к /api/v1/manager/* требует роль MANAGER и подтверждённую 2FA (TOTP).',
+    tokenInvalidReason: verified.reason,
+  });
 }
 
 app.get('/api/v1/manager/users', requireManagerAuth, (_req, res) => {
@@ -747,8 +832,24 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url || '/ws', 'http://127.0.0.1');
-  const userId = url.searchParams.get('userId') || store.getDefaultUser().id;
-  const role = url.searchParams.get('role') === 'MANAGER' ? 'MANAGER' : 'USER';
+
+  // Подписанный токен в query (?token=): заголовки в WebSocket недоступны,
+  // поэтому личность подтверждается подписью, а не параметром userId.
+  const verified = verifySessionToken(url.searchParams.get('token'));
+  let userId: string;
+  let role: 'USER' | 'MANAGER';
+
+  if (verified.ok) {
+    userId = store.getUser(verified.payload.sub) ? verified.payload.sub : store.getDefaultUser().id;
+    role = verified.payload.role === 'MANAGER' && verified.payload.mfa ? 'MANAGER' : 'USER';
+  } else if (LEGACY_IDENTITY_ALLOWED) {
+    userId = url.searchParams.get('userId') || store.getDefaultUser().id;
+    role = url.searchParams.get('role') === 'MANAGER' ? 'MANAGER' : 'USER';
+    warnLegacyIdentity();
+  } else {
+    userId = store.getDefaultUser().id;
+    role = 'USER';
+  }
   const client: ClientSocket = { ws, userId, role };
   wsClients.add(client);
 
@@ -756,6 +857,9 @@ wss.on('connection', (ws, req) => {
   ws.send(
     JSON.stringify({
       ch: 'system:snapshot',
+      // Кто именно подключился (по подписи токена, а не по параметру URL)
+      userId,
+      role,
       system: getSystemStatus(),
       ticks: marketData.getAllTicks(),
       activeForecasts: store.getOpenForecasts(userId),
@@ -837,6 +941,10 @@ signalEngine.on('signalsUpdated', () => {
 });
 
 async function main() {
+  configureSessionSecret(store.getSessionSecret());
+  // Нумерация тиков продолжается во времени: номер запуска хранится в сторе.
+  marketData.setBootSeq(store.getBootSeq());
+  console.log(`[opciya-api] boot #${marketData.getBootSeq()} — нумерация тиков с ${marketData.getBootSeq() * 1_000_000 + 100_000}`);
   await marketData.start();
   signalEngine.start();
   setInterval(runSettlementPass, 250);

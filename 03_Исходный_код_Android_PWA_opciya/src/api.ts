@@ -18,6 +18,14 @@ import { noteServerTime } from './utils/serverTime';
 
 let currentUserId = localStorage.getItem('opciya_user_id') || 'usr-demo-001';
 
+/**
+ * Сессионный токен: сервер выдаёт его при создании сессии и проверяет подпись.
+ * Пока токена нет (старый клиент/офлайн-первый запуск), используется
+ * x-user-id — серверный legacy-режим для стенда.
+ */
+let sessionToken: string | null = localStorage.getItem('opciya_session_token');
+let sessionExpiresAt: number = Number(localStorage.getItem('opciya_session_exp') || 0) || 0;
+
 export function getStoredUserId(): string {
   return currentUserId;
 }
@@ -27,10 +35,61 @@ export function setStoredUserId(id: string) {
   localStorage.setItem('opciya_user_id', id);
 }
 
+export function setSessionToken(token: string | null, expiresAt?: number) {
+  sessionToken = token;
+  sessionExpiresAt = token ? expiresAt || 0 : 0;
+  if (token) {
+    localStorage.setItem('opciya_session_token', token);
+    localStorage.setItem('opciya_session_exp', String(sessionExpiresAt));
+  } else {
+    localStorage.removeItem('opciya_session_token');
+    localStorage.removeItem('opciya_session_exp');
+  }
+}
+
+export function getSessionToken(): string | null {
+  if (sessionToken && sessionExpiresAt && sessionExpiresAt <= Date.now()) {
+    setSessionToken(null);
+    return null;
+  }
+  return sessionToken;
+}
+
+export function hasValidSession(): boolean {
+  return Boolean(getSessionToken());
+}
+
+/** Токен руководителя для Приложения №2 (демо-код на стенде). */
+let managerToken: string | null = null;
+let managerTokenExp = 0;
+
+async function ensureManagerToken(): Promise<string | null> {
+  if (managerToken && managerTokenExp > Date.now() + 30_000) return managerToken;
+  try {
+    const res = await fetch('/api/v1/auth/manager-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ managerCode: (window as unknown as { __managerCode?: string }).__managerCode || 'DEMO-MANAGER' }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { sessionToken?: string; sessionExpiresAt?: number };
+    if (!data.sessionToken) return null;
+    managerToken = data.sessionToken;
+    managerTokenExp = data.sessionExpiresAt || Date.now() + 60 * 60_000;
+    return managerToken;
+  } catch {
+    return null;
+  }
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getSessionToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    // x-user-id — лишь подсказка на случай протухшего токена (серверный
+    // legacy-режим); при валидной подписи решает токен.
     'x-user-id': currentUserId,
+    ...(token ? { 'x-session-token': token } : {}),
     ...(init?.headers as Record<string, string> | undefined),
   };
   const sentAt = Date.now();
@@ -63,10 +122,24 @@ export const api = {
     consent152Fz: boolean;
     acceptEduMode: boolean;
   }) =>
-    apiFetch<{ user: UserAccount; balance: number; lockedStake: number }>('/api/v1/auth/session', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    (async () => {
+      const res = await apiFetch<{
+        user: UserAccount;
+        balance: number;
+        lockedStake: number;
+        sessionToken?: string;
+        sessionExpiresAt?: number;
+      }>('/api/v1/auth/session', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      // Сервер выдал подписанный токен — дальше идентифицируемся по нему
+      if (res.sessionToken) {
+        setStoredUserId(res.user.id);
+        setSessionToken(res.sessionToken, res.sessionExpiresAt);
+      }
+      return res;
+    })(),
 
   getInstruments: () =>
     apiFetch<{ instruments: InstrumentWithTick[]; system: SystemStatus }>('/api/v1/instruments'),
@@ -180,31 +253,53 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // Manager API preview helpers (Stage 2 App #2 contract verification)
-  managerOverview: (userId: string) =>
-    apiFetch<Record<string, unknown>>(`/api/v1/manager/users/${encodeURIComponent(userId)}/overview`, {
-      headers: { 'x-manager-role': 'MANAGER', 'x-manager-2fa': 'verified' },
-    }),
+  // Manager API preview helpers (Stage 2 App #2 contract verification).
+  // Идентификация — подписанный токен руководителя, а не заголовки-претензии.
+  managerOverview: async (userId: string) => {
+    const token = await ensureManagerToken();
+    return apiFetch<Record<string, unknown>>(
+      `/api/v1/manager/users/${encodeURIComponent(userId)}/overview`,
+      {
+        headers: token
+          ? { 'x-session-token': token }
+          : { 'x-manager-role': 'MANAGER', 'x-manager-2fa': 'verified' },
+      },
+    );
+  },
 
-  managerReplyChat: (userId: string, bodyText: string) =>
-    apiFetch<{ message: ChatMessage }>(
+  managerReplyChat: async (userId: string, bodyText: string) => {
+    const token = await ensureManagerToken();
+    return apiFetch<{ message: ChatMessage }>(
       `/api/v1/manager/chats/${encodeURIComponent(userId)}/messages`,
       {
         method: 'POST',
-        headers: { 'x-manager-role': 'MANAGER', 'x-manager-2fa': 'verified' },
+        headers: token
+          ? { 'x-session-token': token }
+          : { 'x-manager-role': 'MANAGER', 'x-manager-2fa': 'verified' },
         body: JSON.stringify({ bodyText }),
       },
-    ),
+    );
+  },
 
-  managerToggleBlock: (userId: string, status: 'ACTIVE' | 'BLOCKED', reason: string) =>
-    apiFetch<{ user: UserAccount }>(`/api/v1/manager/users/${encodeURIComponent(userId)}/status`, {
-      method: 'PATCH',
-      headers: { 'x-manager-role': 'MANAGER', 'x-manager-2fa': 'verified' },
-      body: JSON.stringify({ status, reason }),
-    }),
+  managerToggleBlock: async (userId: string, status: 'ACTIVE' | 'BLOCKED', reason: string) => {
+    const token = await ensureManagerToken();
+    return apiFetch<{ user: UserAccount }>(
+      `/api/v1/manager/users/${encodeURIComponent(userId)}/status`,
+      {
+        method: 'PATCH',
+        headers: token
+          ? { 'x-session-token': token }
+          : { 'x-manager-role': 'MANAGER', 'x-manager-2fa': 'verified' },
+        body: JSON.stringify({ status, reason }),
+      },
+    );
+  },
 };
 
 export function createWebSocketUrl(userId: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const token = getSessionToken();
+  // С подписанным токеном параметр userId не нужен — личность определяет подпись
+  if (token) return `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
   return `${proto}//${window.location.host}/ws?userId=${encodeURIComponent(userId)}`;
 }

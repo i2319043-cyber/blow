@@ -216,6 +216,8 @@ export interface AdminAuditEntry {
 }
 
 export interface SystemStatus {
+  /** Номер текущего запуска сервера (сквозная нумерация тиков) */
+  bootSeq?: number;
   feedMode: FeedMode;
   krakenConnected: boolean;
   forceStale: boolean;
