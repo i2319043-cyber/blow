@@ -1,0 +1,35 @@
+name: Deploy PWA
+
+on:
+  push:
+    branches: [arena/afba8c32-blow]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare site
+        run: |
+          mkdir -p _site
+          cp pwa/manifest.webmanifest pwa/sw.js pwa/icon-192.png pwa/icon-512.png pwa/apple-touch-icon.png _site/
+          cp 3D-Atlas-Mira-offline.html _site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

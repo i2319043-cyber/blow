@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="Интерактивный 3D-атлас мира: страны, показатели, рельеф, погода и аналитика. Основной срез данных встроен в файл; онлайн-слои требуют сеть."><meta name="theme-color" content="#071629"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="3D Атлас"><meta name="color-scheme" content="dark light"><title>3D Атлас Мира — аналитика и сравнение стран</title><style>:root{color-scheme:light;box-sizing:border-box}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
+<!doctype html><html lang="ru" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="Интерактивный 3D-атлас мира: страны, показатели, рельеф, погода и аналитика. Основной срез данных встроен в файл; онлайн-слои требуют сеть."><meta name="theme-color" content="#071629"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="3D Атлас"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="manifest" href="manifest.webmanifest"><meta name="color-scheme" content="dark light"><title>3D Атлас Мира — аналитика и сравнение стран</title><style>:root{color-scheme:light;box-sizing:border-box}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
 .analytics-history{margin-top:14px}.analytics-history-tools{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin:8px 0 12px}.analytics-history-tools select,.analytics-history-tools button{height:36px;border:1px solid #34516f;border-radius:9px;background:#0c1b2e;color:#eaf5ff;padding:0 10px}.analytics-history-status{font-size:11px;color:#9eb4ce;min-height:18px}.analytics-history-chart{width:100%;height:260px;display:block}.analytics-legend{display:flex;gap:8px 14px;flex-wrap:wrap;font-size:11px;color:#c4d8ec;margin-top:8px}.analytics-legend span{white-space:nowrap}.analytics-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
 </style>
 <style id="analytics-styles">
@@ -3493,14 +3493,11 @@ function pwaManifest(){
 }
 function registerSw(){
   if(!('serviceWorker' in navigator))return;
-  const code="self.addEventListener('install',e=>{self.skipWaiting()});self.addEventListener('activate',e=>{e.waitUntil(self.clients.claim())});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(fetch(e.request).then(r=>{const x=r.clone();caches.open('atlas-shell-v2').then(c=>{try{c.put(e.request,x)}catch(_){}});return r}).catch(()=>caches.match(e.request).then(r=>r||caches.match(self.registration.scope))))});";
-  try{
-    const blob=new Blob([code],{type:'text/javascript'});
-    navigator.serviceWorker.register(URL.createObjectURL(blob)).catch(()=>{});
-  }catch(e){}
+  if(location.protocol==='file:')return;
+  navigator.serviceWorker.register('sw.js').catch(function(){});
 }
 pwaManifest();registerSw();cacheShell();
-if($('fPwa'))$('fPwa').onclick=async()=>{const ok=await cacheShell();toast(ok?'Страница сохранена в кэше браузера — можно открывать без сети':'Не удалось записать кэш (нужен HTTPS или localhost)')};
+if($('fPwa'))$('fPwa').onclick=async()=>{const ok=await cacheShell();const ios=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);toast(ios?'iPhone: Safari → Поделиться → На экран «Домой»':(ok?'Сохранено. Android: меню браузера → Установить приложение':'Откройте сайт по HTTPS, затем «Установить»'))};
 
 /* ---------- boot ---------- */
 Promise.resolve().then(()=>[JSON.parse($('dInfo').textContent),JSON.parse($('dGeo').textContent)]).then(([info,geo])=>{
