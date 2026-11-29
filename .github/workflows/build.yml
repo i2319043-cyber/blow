@@ -1,27 +1,74 @@
+# Сборка отладочного APK из веб-сборки (Этап 5).
+#
+# Раньше этот workflow падал: он вызывал `./gradlew` в корне репозитория, где
+# нет Android-проекта (папка android/ генерируется и в git не хранится).
+# Теперь шаги повторяют локальную инструкцию из ANDROID_APK.md:
+# dist → `npx cap add android` → `cap sync` → `gradlew assembleDebug`.
 name: Build Android APK
 
 on:
-  push: # Автоматически запускать при каждом обновлении кода
-  workflow_dispatch: # Чтобы можно было запустить и вручную из вкладки Actions
+  push:
+    branches: [main, 'arena/**']
+  workflow_dispatch:
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  apk:
+    name: debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: 03_Исходный_код_Android_PWA_opciya
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-node@v4
         with:
-          java-version: '17'
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 03_Исходный_код_Android_PWA_opciya/package-lock.json
+
+      # Capacitor 7 собирается под JDK 21 (было 17 — вторая причина прежнего падения)
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
           distribution: 'temurin'
 
-      - name: Build debug APK with Gradle
-        run: ./gradlew assembleDebug
+      - name: Установка зависимостей
+        run: npm ci
 
-      - name: Upload APK as artifact
+      - name: Сборка веб-бандла
+        run: npm run build
+
+      - name: Генерация Android-проекта и синхронизация плагинов
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Gradle assembleDebug
+        run: |
+          cd android
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Артефакт APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: opciya-debug-apk
+          path: 03_Исходный_код_Android_PWA_opciya/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - name: Лог сборки при ошибке
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-logs
+          path: |
+            03_Исходный_код_Android_PWA_opciya/android/**/build/reports/**
+          retention-days: 7
+          if-no-files-found: ignore
