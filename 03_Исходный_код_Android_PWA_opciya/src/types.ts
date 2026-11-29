@@ -69,6 +69,8 @@ export interface CorridorQuote {
   qSource?: 'CALIBRATED' | 'GAUSS_DEFAULT';
   /** Версия таблицы калибровки (для аудита) */
   quantileVersion?: string;
+  /** Какой короткий контур применён для сроков ≤ 1 мин (ТЗ п.2.4.4) */
+  contour?: '5s' | '15s' | null;
   algoVersion: string;
   createdAt: number;
   expiresAt: number;

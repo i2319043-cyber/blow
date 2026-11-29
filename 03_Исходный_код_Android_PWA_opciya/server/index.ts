@@ -206,7 +206,7 @@ app.get('/api/v1/providers', (_req, res) => {
 
 app.get('/api/v1/market/:symbol/candles', (req, res) => {
   const symbol = decodeURIComponent(req.params.symbol);
-  const tf = (req.query.tf as '15s' | '1m' | '5m' | '15m' | '1h') || '1m';
+  const tf = (req.query.tf as '5s' | '15s' | '1m' | '5m' | '15m' | '1h') || '1m';
   const candles = marketData.getCandles(symbol, tf);
   res.json({ symbol, tf, candles, tick: marketData.getLatestTick(symbol) || null });
 });
@@ -344,6 +344,7 @@ app.post('/api/v1/forecasts', limitForecast, (req, res) => {
     lowerBound = consumed.quote.lower;
     upperBound = consumed.quote.upper;
     algoVersion = consumed.quote.algoVersion;
+
   }
 
   const roundedStake = Math.round(stake * 100) / 100;
@@ -816,7 +817,9 @@ function runSettlementPass() {
     if (now < f.expiresAt) continue;
 
     const tick = marketData.getLatestTick(f.symbol);
-    const maxDelayMs = f.durationSec <= 300 ? 4000 : 6000;
+    // ТЗ п.2.2: max_settlement_delay — 3 с для 30 с–5 мин, 5 с для 15 мин–6 ч.
+    // При превышении прогноз аннулируется (VOIDED) с полным возвратом баллов.
+    const maxDelayMs = f.durationSec <= 300 ? 3_000 : 5_000;
 
     // If feed is forced STALE or CLOSED past maxDelayMs, void & refund cleanly (QA-08)
     if (!tick || tick.status !== 'ONLINE') {

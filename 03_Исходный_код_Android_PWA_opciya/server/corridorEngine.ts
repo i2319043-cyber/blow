@@ -40,23 +40,26 @@ function ceilTick(val: number, tick: number, decimals: number): number {
 }
 
 /**
- * Короткий контур волатильности (15-секундные бары) для сроков 30 с и 1 мин.
- * Минутный EWMA на таких горизонтах инерционен, поэтому для коротких сроков
- * берём сигму 15-секундных лог-доходностей и масштабируем на горизонт.
+ * Короткий контур волатильности (ТЗ п.2.4.4):
+ * для сроков 30 с и 1 мин используется 5-секундный контур, а если 5-секундных
+ * баров ещё недостаточно (они строятся из тиков с момента старта) — 15-секундный.
+ * Возвращает σ на горизонт durationSec с микроструктурным полом.
  */
-function shortHorizonSigma(
-  bars15s: { time: number; close: number; closed: boolean }[],
+export function shortHorizonSigma(
+  bars: { time: number; close: number; closed: boolean }[],
+  stepSec: number,
   durationSec: number,
   baseVol1m: number,
 ): number | null {
-  const tail = bars15s.filter((b) => b.closed).slice(-60); // последние ~15 минут
-  if (tail.length < 20) return null;
+  const tail = bars.filter((b) => b.closed).slice(-Math.ceil(600 / stepSec)); // ~10 минут
+  const minBars = Math.max(24, Math.ceil(120 / stepSec)); // ~2 минуты данных минимум
+  if (tail.length < minBars) return null;
 
   const returns: number[] = [];
   for (let i = 1; i < tail.length; i++) {
     const prev = tail[i - 1];
     const curr = tail[i];
-    if (curr.time - prev.time !== 15) continue;
+    if (curr.time - prev.time !== stepSec) continue;
     if (prev.close <= 0 || curr.close <= 0) continue;
     returns.push(Math.log(curr.close / prev.close));
   }
@@ -65,9 +68,9 @@ function shortHorizonSigma(
   const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
   let varSum = 0;
   for (const r of returns) varSum += (r - mean) * (r - mean);
-  const sigma15 = Math.sqrt(varSum / (returns.length - 1));
+  const sigmaStep = Math.sqrt(varSum / (returns.length - 1));
 
-  const sigmaT = sigma15 * Math.sqrt(durationSec / 15);
+  const sigmaT = sigmaStep * Math.sqrt(durationSec / stepSec);
   // Микроструктурный пол — как и для минутного контура
   const floor = baseVol1m * 0.45 * Math.sqrt(durationSec / 60);
   return Math.max(sigmaT, floor);
@@ -89,7 +92,8 @@ export class CorridorEngine {
     const inst = marketData.getInstrument(symbol);
     const tick = marketData.getLatestTick(symbol);
     const now = Date.now();
-    const ttlMs = durationSec <= 30 ? 1500 : 3000;
+    // ТЗ п.2.4.7: Quote Lock TTL 3 с, для срока 30 с — 1 с
+    const ttlMs = durationSec <= 30 ? 1000 : 3000;
 
     const makeUnavailable = (reason: string): CorridorQuote => ({
       quoteId: '',
@@ -102,6 +106,7 @@ export class CorridorEngine {
       sigmaT: 0,
       qVal: 0.6745,
       qSource: 'GAUSS_DEFAULT',
+      contour: null,
       algoVersion: ALGO_VERSION,
       createdAt: now,
       expiresAt: now,
@@ -189,13 +194,31 @@ export class CorridorEngine {
     // он ловит всплеск микроструктуры быстрее минутного EWMA. Берём максимум,
     // чтобы коридор никогда не становился уже, чем по минутной оценке
     // (нечестно узкий коридор занижал бы шансы пользователя).
+    let contour: '5s' | '15s' | null = null;
     if (durationSec <= 60) {
-      const shortSigma = shortHorizonSigma(
-        marketData.getCandles(symbol, '15s'),
+      // Приоритет — 5-секундный контур (ТЗ п.2.4.4); 15-секундный — запасной,
+      // пока 5-секундных баров недостаточно (они копятся с момента старта).
+      const sigma5s = shortHorizonSigma(
+        marketData.getCandles(symbol, '5s'),
+        5,
         durationSec,
         inst.baseVol1m,
       );
-      if (shortSigma !== null && shortSigma > sigmaT) sigmaT = shortSigma;
+      if (sigma5s !== null) {
+        contour = '5s';
+        if (sigma5s > sigmaT) sigmaT = sigma5s;
+      } else {
+        const sigma15s = shortHorizonSigma(
+          marketData.getCandles(symbol, '15s'),
+          15,
+          durationSec,
+          inst.baseVol1m,
+        );
+        if (sigma15s !== null) {
+          contour = '15s';
+          if (sigma15s > sigmaT) sigmaT = sigma15s;
+        }
+      }
     }
 
     // Step 5: эмпирический квантиль q_p(I, T) из оффлайн-калибровки.
@@ -232,6 +255,7 @@ export class CorridorEngine {
       qVal,
       qSource: quantile.source,
       quantileVersion: quantile.version,
+      contour,
       algoVersion: ALGO_VERSION,
       createdAt: now,
       expiresAt: now + ttlMs,

@@ -23,7 +23,10 @@ import {
  * Если живой фид молчит дольше AUTO_FALLBACK_AFTER_MS — сервер сам переходит
  * на демо-поток (DEMO_SIM), чтобы тренажёр оставался работоспособным.
  */
-export const TICK_STALE_AFTER_MS = 8_000;
+// ТЗ п.4: потоковый фид с задержкой > 2 с блокирует прогнозы.
+// Для DEMO_SIM порог не применяется (там тик каждую секунду), для REST-источников
+// действует отдельный, более мягкий порог ниже.
+export const TICK_STALE_AFTER_MS = 2_000;
 export const AUTO_FALLBACK_AFTER_MS = 20_000;
 /** Для инструментов без потока (ECB/GoldAPI, опрос раз в 20 с) порог задержки выше */
 export const TICK_REST_STALE_AFTER_MS = 55_000;
@@ -234,6 +237,11 @@ export class MarketDataHub extends EventEmitter {
   private openPrice24h = new Map<string, number>();
   private candles1m = new Map<string, Candle[]>();
   private candles15s = new Map<string, Candle[]>();
+  /**
+   * 5-секундные бары — короткий контур волатильности по ТЗ п.2.4.4
+   * (для сроков 30 с и 1 мин). Строятся из тиков, истории для них нет.
+   */
+  private candles5s = new Map<string, Candle[]>();
   private demoPrices = new Map<string, number>();
 
   private krakenWs: WebSocket | null = null;
@@ -815,6 +823,28 @@ export class MarketDataHub extends EventEmitter {
       last1m.close = price;
     }
 
+    // 5s candles (короткий контур для 30 с / 1 мин)
+    const bucket5s = Math.floor(nowMs / 5_000) * 5;
+    const list5s = this.candles5s.get(symbol) || [];
+    const last5s = list5s[list5s.length - 1];
+    if (!last5s || bucket5s > last5s.time) {
+      if (last5s && !last5s.closed) last5s.closed = true;
+      list5s.push({
+        time: bucket5s,
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+        closed: false,
+      });
+      if (list5s.length > 720) list5s.shift(); // час 5-секундных баров
+      this.candles5s.set(symbol, list5s);
+    } else if (bucket5s === last5s.time) {
+      last5s.high = Math.max(last5s.high, price);
+      last5s.low = Math.min(last5s.low, price);
+      last5s.close = price;
+    }
+
     // 15s candles
     const bucket15s = Math.floor(nowMs / 15_000) * 15;
     const list15s = this.candles15s.get(symbol) || [];
@@ -946,7 +976,11 @@ export class MarketDataHub extends EventEmitter {
     return INSTRUMENTS.map((i) => this.latestTicks.get(i.symbol)).filter(Boolean) as MarketTick[];
   }
 
-  public getCandles(symbol: string, tf: '15s' | '1m' | '5m' | '15m' | '1h' = '1m'): Candle[] {
+  public getCandles(
+    symbol: string,
+    tf: '5s' | '15s' | '1m' | '5m' | '15m' | '1h' = '1m',
+  ): Candle[] {
+    if (tf === '5s') return (this.candles5s.get(symbol) || []).slice(-240);
     if (tf === '15s') return (this.candles15s.get(symbol) || []).slice(-220);
     const base = this.candles1m.get(symbol) || [];
     if (tf === '1m') return base.slice(-260);
