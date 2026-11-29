@@ -987,5 +987,11 @@ LOST вместо VOIDED). Теперь запуск `node <tsx-cli> server/inde
 - `deploy/README.md` — установка, обновление (2–5 с простоя и почему прогнозы в этом окне возвращают
   баллы), бэкап/восстановление, mTLS-команды, мониторинг, чек-лист перед пилотом.
 
+### 23.5 Проверки v3.15
+
+`npm run typecheck` — 0 ошибок; `npm test` — **66 тестов / 6 файлов** (unit 52 за ~0,1 с, API включая
+новый `restart.test.ts` — ~108 с); `npm run build` — ok. CI на коммите `624c36d`:
+`46270164634` CI — **success** 2 м 14 с; `46270164625` Build Android APK — **success** 1 м 46 с.
+
 Docker в песочнице отсутствует — compose/Dockerfile не запускались; systemd-юнит и Caddyfile тоже
 не исполнялись (нет systemd/caddy). Все пути и переменные сверены с кодом, `backup.mjs` проверен вживую.
