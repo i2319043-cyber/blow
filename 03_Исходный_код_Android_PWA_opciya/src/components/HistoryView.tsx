@@ -38,6 +38,7 @@ const OP_LABELS: Record<string, string> = {
   INITIAL_GRANT: 'Стартовый баланс',
   DEBIT_STAKE: 'Открытие прогноза',
   CREDIT_PAYOUT: 'Выплата (верный)',
+  REFUND_STAKE: 'Возврат баллов',
   REFUND_TIE: 'Возврат (равенство)',
   VOID_REFUND: 'Возврат (отмена)',
   BALANCE_RESET: 'Сброс баланса',

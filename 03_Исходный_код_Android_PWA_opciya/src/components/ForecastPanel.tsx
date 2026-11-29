@@ -16,6 +16,7 @@ import {
   DURATION_OPTIONS,
   MarketTick,
 } from '../types';
+import { serverNow } from '../utils/serverTime';
 
 interface ForecastPanelProps {
   symbol: string;
@@ -59,13 +60,15 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
   todayNetPoints,
 }) => {
   const [stakeInput, setStakeInput] = useState<string>('500');
-  const [nowMs, setNowMs] = useState<number>(Date.now());
+  // Quote Lock считаем по серверному времени (TTL 1.5–3 с, часы телефона не должны влиять)
+  const [nowMs, setNowMs] = useState<number>(serverNow());
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
 
   // Tick every 150ms for smooth Quote Lock progress bar when CORRIDOR is selected
   useEffect(() => {
     if (direction !== 'CORRIDOR') return;
-    const t = setInterval(() => setNowMs(Date.now()), 150);
+    setNowMs(serverNow());
+    const t = setInterval(() => setNowMs(serverNow()), 150);
     return () => clearInterval(t);
   }, [direction]);
 

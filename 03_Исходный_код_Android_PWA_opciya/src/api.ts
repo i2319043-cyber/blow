@@ -14,6 +14,7 @@ import {
   UserAccount,
   UserSession,
 } from './types';
+import { noteServerTime } from './utils/serverTime';
 
 let currentUserId = localStorage.getItem('opciya_user_id') || 'usr-demo-001';
 
@@ -32,8 +33,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     'x-user-id': currentUserId,
     ...(init?.headers as Record<string, string> | undefined),
   };
+  const sentAt = Date.now();
   const res = await fetch(path, { ...init, headers });
   const data = await res.json().catch(() => ({}));
+  const serverUtc = (data as { system?: { serverTimeUtc?: number } })?.system?.serverTimeUtc;
+  if (typeof serverUtc === 'number') {
+    noteServerTime(serverUtc, Date.now(), Date.now() - sentAt);
+  }
   if (!res.ok) {
     const err = new Error(data.message || data.error || `HTTP ${res.status}`) as Error & {
       code?: string;

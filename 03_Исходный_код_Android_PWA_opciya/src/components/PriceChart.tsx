@@ -131,6 +131,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const bbLowRef = useRef<ISeriesApi<'Line'> | null>(null);
   const rsiRef = useRef<ISeriesApi<'Line'> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const seriesKindRef = useRef<'candles' | 'line'>('candles');
+  // Накопленная «живая» свеча: high/low собираются по всем тикам, а не по последнему REST-снимку
+  const liveBarRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(
+    null,
+  );
+  // Что уже нарисовано — нужно для инкрементальных обновлений без сброса зума
+  const plottedRef = useRef<{ key: string; candles: Candle[]; series: unknown } | null>(null);
+  const [seriesVersion, setSeriesVersion] = useState(0);
+  const [chartEpoch, setChartEpoch] = useState(0);
+  const rsiFreshRef = useRef(false);
 
   const [chartType, setChartType] = useState<'candles' | 'line'>('candles');
   const [showEma, setShowEma] = useState(true);
@@ -239,6 +249,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       minMove: Math.pow(10, -decimals),
     };
 
+    seriesKindRef.current = chartType;
     const mainSeries =
       chartType === 'candles'
         ? chart.addSeries(CandlestickSeries, {
@@ -292,50 +303,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       crosshairMarkerVisible: false,
     });
 
-    let rsiSeries: ISeriesApi<'Line'> | null = null;
-    if (showRsi) {
-      rsiSeries = chart.addSeries(
-        LineSeries,
-        {
-          color: '#8B5CF6',
-          lineWidth: 1,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
-          autoscaleInfoProvider: () => ({
-            priceRange: { minValue: 10, maxValue: 90 },
-          }),
-        },
-        1,
-      );
-      rsiSeries.createPriceLine({
-        price: 70,
-        color: 'rgba(245, 158, 11, 0.55)',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: false,
-        title: '70',
-      });
-      rsiSeries.createPriceLine({
-        price: 30,
-        color: 'rgba(14, 165, 233, 0.55)',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: false,
-        title: '30',
-      });
-      const panes = chart.panes();
-      if (panes[1]) {
-        panes[1].setHeight(66);
-      }
-    }
-
+    const rsiSeries: ISeriesApi<'Line'> | null = null;
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || !param.seriesData) {
         setHoverOhlc(null);
         return;
       }
-      const d = param.seriesData.get(mainSeries);
+      const activeSeries = mainSeriesRef.current;
+      if (!activeSeries) {
+        setHoverOhlc(null);
+        return;
+      }
+      const d = param.seriesData.get(activeSeries);
       if (!d) {
         setHoverOhlc(null);
         return;
@@ -369,17 +348,135 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     });
     ro.observe(el);
 
+    setChartEpoch((e) => e + 1);
+
     return () => {
       ro.disconnect();
+      plottedRef.current = null;
       chart.remove();
       chartRef.current = null;
       mainSeriesRef.current = null;
       markersPluginRef.current = null;
       rsiRef.current = null;
     };
-  }, [symbol, decimals, chartType, timeframe, showRsi, theme]);
+    // График пересоздаётся ТОЛЬКО при смене инструмента/таймфрейма.
+    // Тема, тип серии (свечи/линия) и панель RSI применяются «на месте»,
+    // чтобы не сбрасывать зум, pinch-to-zoom и позицию просмотра.
+  }, [symbol, timeframe]);
 
-  // Populate historical candles + indicators + settled forecast markers
+  // Тема применяется к существующему графику — без пересоздания и сброса масштаба
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const isLight = theme === 'light';
+    const bgCol = isLight ? '#F8FAFC' : '#0B1120';
+    const gridCol = isLight ? '#E2E8F0' : '#1E293B';
+    const textCol = isLight ? '#334155' : '#94A3B8';
+    const crosshairLabel = isLight ? '#334155' : '#1E293B';
+    chart.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: bgCol }, textColor: textCol },
+      grid: { vertLines: { color: gridCol }, horzLines: { color: gridCol } },
+      rightPriceScale: { borderColor: gridCol },
+      timeScale: { borderColor: gridCol },
+      crosshair: {
+        vertLine: { color: '#64748B', labelBackgroundColor: crosshairLabel },
+        horzLine: { color: '#64748B', labelBackgroundColor: crosshairLabel },
+      },
+    });
+  }, [theme, chartEpoch]);
+
+  // Панель RSI включается/выключается на том же экземпляре графика
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    if (showRsi && !rsiRef.current) {
+      const rsiSeries = chart.addSeries(
+        LineSeries,
+        {
+          color: '#8B5CF6',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
+          autoscaleInfoProvider: () => ({ priceRange: { minValue: 10, maxValue: 90 } }),
+        },
+        1,
+      );
+      rsiSeries.createPriceLine({
+        price: 70,
+        color: 'rgba(245, 158, 11, 0.55)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '70',
+      });
+      rsiSeries.createPriceLine({
+        price: 30,
+        color: 'rgba(14, 165, 233, 0.55)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '30',
+      });
+      const panes = chart.panes();
+      if (panes[1]) panes[1].setHeight(66);
+      rsiRef.current = rsiSeries;
+      rsiFreshRef.current = true;
+      setSeriesVersion((v) => v + 1);
+    } else if (!showRsi && rsiRef.current) {
+      try {
+        chart.removeSeries(rsiRef.current);
+      } catch {
+        // ignore
+      }
+      rsiRef.current = null;
+      setSeriesVersion((v) => v + 1);
+    }
+  }, [showRsi, chartEpoch]);
+
+  // Переключение «Свечи ↔ Линия» заменяет только основную серию, сохраняя масштаб
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !mainSeriesRef.current) return;
+    if (seriesKindRef.current === chartType) return;
+
+    try {
+      chart.removeSeries(mainSeriesRef.current);
+    } catch {
+      // ignore
+    }
+
+    const priceFormat = {
+      type: 'price' as const,
+      precision: decimals,
+      minMove: Math.pow(10, -decimals),
+    };
+    const main =
+      chartType === 'candles'
+        ? chart.addSeries(CandlestickSeries, {
+            upColor: '#10B981',
+            downColor: '#EF4444',
+            borderUpColor: '#10B981',
+            borderDownColor: '#EF4444',
+            wickUpColor: '#10B981',
+            wickDownColor: '#EF4444',
+            priceFormat,
+          })
+        : chart.addSeries(LineSeries, { color: '#2563EB', lineWidth: 2, priceFormat });
+
+    seriesKindRef.current = chartType;
+    mainSeriesRef.current = main;
+    markersPluginRef.current = createSeriesMarkers(
+      main as unknown as ISeriesApi<'Candlestick', UTCTimestamp>,
+      [],
+    );
+    plottedRef.current = null;
+    setSeriesVersion((v) => v + 1);
+  }, [chartType, decimals]);
+
+  // Populate historical candles + indicators + settled forecast markers.
+  // После первой отрисовки обновляем только «хвост» (последний и новые бары),
+  // чтобы фоновый REST-опрос раз в 15 с не сдвигал историю и не сбрасывал зум.
   useEffect(() => {
     const main = mainSeriesRef.current;
     if (!main || candles.length === 0) return;
@@ -394,28 +491,60 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
 
-    if (chartType === 'candles') {
-      (main as ISeriesApi<'Candlestick'>).setData(
-        dedup.map((c) => ({
-          time: c.time as UTCTimestamp,
-          open: c.open,
-          high: c.high,
-          low: c.low,
-          close: c.close,
-        })),
-      );
-    } else {
-      (main as ISeriesApi<'Line'>).setData(
-        dedup.map((c) => ({
-          time: c.time as UTCTimestamp,
-          value: c.close,
-        })),
-      );
-    }
+    const plotKey = `${symbol}|${timeframe}|${chartType}`;
+    const prev = plottedRef.current;
+    const incremental =
+      prev != null &&
+      prev.series === main &&
+      prev.key === plotKey &&
+      prev.candles.length > 0 &&
+      dedup.length >= prev.candles.length &&
+      prev.candles.every((c, idx) => {
+        const n = dedup[idx];
+        if (!n || n.time !== c.time) return false;
+        // последний бар ещё формируется — его изменения обрабатываются инкрементально
+        if (idx === prev.candles.length - 1) return true;
+        return n.open === c.open && n.high === c.high && n.low === c.low && n.close === c.close;
+      });
+
+    const from = incremental && prev ? Math.max(0, prev.candles.length - 1) : 0;
+
+    const applySeries = (series: ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null, mapFn: (c: Candle) => unknown) => {
+      if (!series) return;
+      if (!incremental) {
+        (series as ISeriesApi<'Candlestick'>).setData(dedup.map(mapFn) as never);
+      } else {
+        for (let i = from; i < dedup.length; i++) {
+          (series as ISeriesApi<'Candlestick'>).update(mapFn(dedup[i]) as never);
+        }
+      }
+    };
+
+    applySeries(
+      main,
+      chartType === 'candles'
+        ? (c) => ({
+            time: c.time as UTCTimestamp,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+          })
+        : (c) => ({ time: c.time as UTCTimestamp, value: c.close }),
+    );
+
+    const applyLine = (series: ISeriesApi<'Line'> | null, data: { time: UTCTimestamp; value: number }[]) => {
+      if (!series) return;
+      if (!incremental) {
+        series.setData(data);
+      } else {
+        for (let i = from; i < data.length; i++) series.update(data[i]);
+      }
+    };
 
     if (showEma) {
-      ema9Ref.current?.setData(computeEMA(dedup, 9));
-      ema21Ref.current?.setData(computeEMA(dedup, 21));
+      applyLine(ema9Ref.current, computeEMA(dedup, 9));
+      applyLine(ema21Ref.current, computeEMA(dedup, 21));
     } else {
       ema9Ref.current?.setData([]);
       ema21Ref.current?.setData([]);
@@ -423,24 +552,28 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     if (showBb) {
       const bb = computeBB(dedup, 20, 2);
-      bbUpRef.current?.setData(bb.upper);
-      bbLowRef.current?.setData(bb.lower);
+      applyLine(bbUpRef.current, bb.upper);
+      applyLine(bbLowRef.current, bb.lower);
     } else {
       bbUpRef.current?.setData([]);
       bbLowRef.current?.setData([]);
     }
 
     if (showRsi && rsiRef.current) {
-      rsiRef.current.setData(computeRSI(dedup, 14));
+      const rsiData = computeRSI(dedup, 14);
+      if (!incremental || rsiFreshRef.current) {
+        rsiRef.current.setData(rsiData);
+        rsiFreshRef.current = false;
+      } else {
+        for (let i = from; i < rsiData.length; i++) rsiRef.current.update(rsiData[i]);
+      }
     }
 
     // Plot settled forecast markers on nearest candle
     if (markersPluginRef.current && dedup.length > 0) {
       const firstT = dedup[0].time;
       const lastT = dedup[dedup.length - 1].time;
-      const symSettled = settledForecasts
-        .filter((f) => f.symbol === symbol)
-        .slice(0, 18);
+      const symSettled = settledForecasts.filter((f) => f.symbol === symbol).slice(0, 18);
 
       const markers: SeriesMarker<UTCTimestamp>[] = [];
       for (const f of symSettled) {
@@ -469,7 +602,72 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       markers.sort((a, b) => Number(a.time) - Number(b.time));
       markersPluginRef.current.setMarkers(markers);
     }
-  }, [candles, chartType, showEma, showBb, showRsi, settledForecasts, symbol]);
+
+    plottedRef.current = { key: plotKey, candles: dedup, series: main };
+  }, [
+    candles,
+    chartType,
+    showEma,
+    showBb,
+    showRsi,
+    settledForecasts,
+    symbol,
+    timeframe,
+    seriesVersion,
+    chartEpoch,
+  ]);
+
+  // Live tick update on the rightmost bar.
+  // OHLC формирующейся свечи накапливается по ВСЕМ тикам (ref), а не только
+  // по последнему REST-снимку — иначе фитили «прыгают» между опросами.
+  useEffect(() => {
+    const main = mainSeriesRef.current;
+    if (!main || !latestTick || latestTick.symbol !== symbol || candles.length === 0) return;
+
+    const bucketSec =
+      timeframe === '15s'
+        ? 15
+        : timeframe === '1m'
+          ? 60
+          : timeframe === '5m'
+            ? 300
+            : timeframe === '15m'
+              ? 900
+              : 3600;
+    const t = Math.floor(latestTick.ts / 1000 / bucketSec) * bucketSec;
+    const last = candles[candles.length - 1];
+    if (t < last.time) return;
+
+    const price = latestTick.mid;
+    let bar = liveBarRef.current;
+    if (!bar || bar.time !== t) {
+      bar =
+        t === last.time
+          ? { time: last.time, open: last.open, high: last.high, low: last.low, close: last.close }
+          : { time: t, open: price, high: price, low: price, close: price };
+    }
+    bar.high = Math.max(bar.high, price);
+    bar.low = Math.min(bar.low, price);
+    bar.close = price;
+    liveBarRef.current = bar;
+
+    if (seriesKindRef.current === 'candles') {
+      (main as ISeriesApi<'Candlestick'>).update({
+        time: bar.time as UTCTimestamp,
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+      });
+    } else {
+      (main as ISeriesApi<'Line'>).update({ time: bar.time as UTCTimestamp, value: price });
+    }
+  }, [latestTick, symbol, candles, timeframe, chartType]);
+
+  // Новый REST-снимок свечей авторитетнее накопленного — переинициализируем «живую» свечу
+  useEffect(() => {
+    liveBarRef.current = null;
+  }, [candles, symbol, timeframe]);
 
   // Live tick update on the rightmost bar
   useEffect(() => {
@@ -587,7 +785,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         }),
       );
     }
-  }, [showCorridorOverlay, corridorPreview, activeForecasts, symLevels, symbol]);
+  }, [showCorridorOverlay, corridorPreview, activeForecasts, symLevels, symbol, chartType, seriesVersion, chartEpoch]);
 
   // Programmatic Zoom helpers (+ / - / reset) complementing native 2-finger pinch-to-zoom
   const zoomChart = (factor: number) => {

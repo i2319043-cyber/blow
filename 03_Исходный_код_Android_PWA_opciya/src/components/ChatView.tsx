@@ -8,7 +8,7 @@ import {
   X,
   Wrench,
 } from 'lucide-react';
-import { ChatAttachment, ChatMessage } from '../types';
+import { ChatAttachment, ChatMessage, OfflineChatItem } from '../types';
 import { api } from '../api';
 
 interface ChatViewProps {
@@ -17,6 +17,9 @@ interface ChatViewProps {
   wsConnected: boolean;
   onSendMessage: (bodyText: string, attachment: ChatAttachment | null) => Promise<void>;
   onMarkRead: () => void;
+  /** Офлайн-очередь живёт на уровне App и сохраняется в localStorage */
+  offlineQueue: OfflineChatItem[];
+  setOfflineQueue: React.Dispatch<React.SetStateAction<OfflineChatItem[]>>;
 }
 
 /**
@@ -79,15 +82,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
   wsConnected,
   onSendMessage,
   onMarkRead,
+  offlineQueue,
+  setOfflineQueue,
 }) => {
   const [text, setText] = useState('');
   const [pendingAttachment, setPendingAttachment] = useState<ChatAttachment | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
-  const [offlineQueue, setOfflineQueue] = useState<
-    { localId: string; bodyText: string; attachment: ChatAttachment | null; createdAt: number }[]
-  >([]);
 
   // Collapsible App #2 Manager API tester so the owner can test live round-trip replies
   const [showMgrSim, setShowMgrSim] = useState(false);
@@ -193,7 +195,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-175px)] min-h-[420px]">
+    <div className="flex flex-col h-[calc(100vh-175px)] supports-[height:100dvh]:h-[calc(100dvh-175px)] min-h-[380px]">
       {/* Chat Header */}
       <div className="px-3 py-2.5 bg-[#0F172A] border-b border-slate-800 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">

@@ -164,7 +164,6 @@ export class SignalEngine extends EventEmitter {
       const atr14 = calcATR(bars, 14);
 
       let lastIdx = -10;
-      const horizonBars = 5; // 5-minute horizon for 1m candle strategies
 
       for (let i = 30; i < bars.length; i++) {
         if (i - lastIdx < 5) continue;
@@ -175,6 +174,8 @@ export class SignalEngine extends EventEmitter {
         const barTimeMs = bars[i].time * 1000;
         const durationSec = det.durationSec;
         const expiresAt = barTimeMs + durationSec * 1000;
+        // Горизонт оценки = реальный срок стратегии (1m-бары), а не фиксированные 5 баров
+        const horizonBars = Math.max(1, Math.round(durationSec / 60));
         const lookaheadIdx = i + horizonBars;
 
         let outcome: MarketSignal['outcome'] = 'PENDING';
@@ -205,53 +206,6 @@ export class SignalEngine extends EventEmitter {
           pEnd,
           stats: this.emptyStats(det.strategyCode, inst.symbol, durationSec),
         });
-      }
-    }
-
-    // Ensure at least 3 fresh active/recent signals exist for immediate UI testing (evaluated on the latest closed candles)
-    const recentLive = generated.filter((s) => s.outcome === 'PENDING');
-    if (recentLive.length < 3) {
-      for (const inst of INSTRUMENTS.slice(0, 4)) {
-        const bars = marketData.getClosedCandles1m(inst.symbol);
-        if (bars.length < 35) continue;
-        const i = bars.length - 1;
-        const closes = bars.map((b) => b.close);
-        const ema9 = calcEMA(closes, 9);
-        const ema21 = calcEMA(closes, 21);
-        const rsi14 = calcRSI(closes, 14);
-        const atr14 = calcATR(bars, 14);
-        const dir: Direction = ema9[i] >= ema21[i] ? 'HIGHER' : 'LOWER';
-        const durationSec = 300;
-        const sig: MarketSignal = {
-          id: uuidv4(),
-          strategyCode: dir === 'HIGHER' ? 'TREND_UP_V1' : 'TREND_DOWN_V1',
-          strategyName: dir === 'HIGHER' ? 'Тренд вверх (EMA + RSI)' : 'Тренд вниз (EMA + RSI)',
-          strategyVersion: STRATEGY_VERSION,
-          symbol: inst.symbol,
-          direction: dir,
-          durationSec,
-          timeframe: '1m',
-          entryPrice: closes[i],
-          lowerBound: null,
-          upperBound: null,
-          reasonText:
-            dir === 'HIGHER'
-              ? `Закрытая свеча 1m: EMA(9) выше EMA(21), RSI(14) = ${rsi14[i].toFixed(1)}`
-              : `Закрытая свеча 1m: EMA(9) ниже EMA(21), RSI(14) = ${rsi14[i].toFixed(1)}`,
-          indicators: {
-            ema9: Number(ema9[i].toFixed(inst.decimals)),
-            ema21: Number(ema21[i].toFixed(inst.decimals)),
-            rsi14: Number(rsi14[i].toFixed(1)),
-            atr14: Number(atr14[i].toFixed(inst.decimals)),
-          },
-          publishedAt: now - 15_000,
-          ttlUntil: now + 45_000,
-          expiresAt: now + durationSec * 1000,
-          outcome: 'PENDING',
-          pEnd: null,
-          stats: this.emptyStats(dir === 'HIGHER' ? 'TREND_UP_V1' : 'TREND_DOWN_V1', inst.symbol, durationSec),
-        };
-        generated.push(sig);
       }
     }
 
@@ -444,7 +398,8 @@ export class SignalEngine extends EventEmitter {
       if (sig.outcome !== 'PENDING') continue;
       if (now < sig.expiresAt) continue;
       const tick = marketData.getLatestTick(sig.symbol);
-      if (!tick) continue;
+      // Исход фиксируем только по первому тику, время которого наступило после экспирации
+      if (!tick || tick.ts < sig.expiresAt) continue;
       sig.pEnd = tick.mid;
       sig.outcome = this.gradeOutcome(
         sig.direction,

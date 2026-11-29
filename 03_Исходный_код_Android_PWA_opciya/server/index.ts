@@ -655,6 +655,10 @@ function runSettlementPass() {
       continue;
     }
 
+    // Расчёт строго по первому тику, наступившему после экспирации,
+    // иначе исход может считаться по цене, которая была ДО окончания срока
+    if (tick.ts < f.expiresAt) continue;
+
     const pEnd = tick.mid;
     let outcome: 'WON' | 'LOST' | 'REFUNDED';
     if (f.direction === 'HIGHER') {

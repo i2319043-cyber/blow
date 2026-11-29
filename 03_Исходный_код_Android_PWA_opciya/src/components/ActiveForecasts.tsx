@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Timer, TrendingUp, TrendingDown, MoveHorizontal } from 'lucide-react';
 import { Forecast, MarketTick } from '../types';
 import { InstrumentWithTick } from '../api';
+import { serverNow } from '../utils/serverTime';
 
 interface ActiveForecastsProps {
   forecasts: Forecast[];
@@ -27,11 +28,13 @@ export const ActiveForecasts: React.FC<ActiveForecastsProps> = ({
   ticksMap,
   onSelectSymbol,
 }) => {
-  const [now, setNow] = useState(Date.now());
+  // Таймер идёт по СЕРВЕРНОМУ времени: часы телефона могут отставать/спешить
+  const [now, setNow] = useState(serverNow());
 
   useEffect(() => {
     if (forecasts.length === 0) return;
-    const t = setInterval(() => setNow(Date.now()), 250);
+    setNow(serverNow());
+    const t = setInterval(() => setNow(serverNow()), 250);
     return () => clearInterval(t);
   }, [forecasts.length]);
 

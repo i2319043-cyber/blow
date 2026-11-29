@@ -18,6 +18,7 @@ import {
   Forecast,
   MarketSignal,
   MarketTick,
+  OfflineChatItem,
   SystemStatus,
   UserAccount,
   UserSession,
@@ -25,6 +26,7 @@ import {
 import { TopBar } from './components/TopBar';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { AppMode, MenuDrawer, MenuLayout } from './components/MenuDrawer';
+import { noteServerTime } from './utils/serverTime';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PriceChart, PriceLevel } from './components/PriceChart';
 import { ForecastPanel } from './components/ForecastPanel';
@@ -37,6 +39,12 @@ import { ToastItem, ToastLayer } from './components/ToastLayer';
 import { EducationModal } from './components/EducationModal';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { playSound } from './utils/sound';
+import {
+  clearPinHash,
+  migrateLegacyPin,
+  readPinHash,
+  writePinHash,
+} from './utils/pin';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -80,13 +88,22 @@ export const App: React.FC = () => {
     () => (localStorage.getItem('opciya_theme') === 'light' ? 'light' : 'dark'),
   );
   const [educationOpen, setEducationOpen] = useState<boolean>(false);
-  const [pinCode, setPinCode] = useState<string | null>(
-    () => localStorage.getItem('opciya_pin') || null,
-  );
-  const [pinLocked, setPinLocked] = useState<boolean>(
-    () => Boolean(localStorage.getItem('opciya_pin')),
-  );
+  // PIN хранится только как хэш (см. utils/pin.ts), открытый код в localStorage не пишется
+  const [pinHash, setPinHash] = useState<string | null>(() => readPinHash());
+  const [pinLocked, setPinLocked] = useState<boolean>(() => Boolean(readPinHash()));
   const [pinSetupOpen, setPinSetupOpen] = useState<boolean>(false);
+
+  // Офлайн-очередь чата: живёт на уровне App и сохраняется в localStorage,
+  // поэтому не теряется при переключении вкладок и перезапуске PWA
+  const [chatOfflineQueue, setChatOfflineQueue] = useState<OfflineChatItem[]>(() => {
+    try {
+      const raw = localStorage.getItem('opciya_chat_queue');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as OfflineChatItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [priceLevels, setPriceLevels] = useState<PriceLevel[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('opciya_levels') || '[]');
@@ -150,6 +167,7 @@ export const App: React.FC = () => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const lastPingSentAtRef = useRef<number>(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<NavTab>(activeTab);
   activeTabRef.current = activeTab;
@@ -273,6 +291,10 @@ export const App: React.FC = () => {
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data);
+          if (msg.op === 'pong' && typeof msg.ts === 'number') {
+            const sentAt = lastPingSentAtRef.current;
+            noteServerTime(msg.ts, Date.now(), sentAt ? Date.now() - sentAt : 0);
+          }
           if (msg.ch === 'system:snapshot') {
             if (msg.system) setSystem(msg.system);
             if (Array.isArray(msg.ticks)) {
@@ -355,6 +377,7 @@ export const App: React.FC = () => {
     connect();
     const pingTimer = window.setInterval(() => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
+        lastPingSentAtRef.current = Date.now();
         wsRef.current.send(JSON.stringify({ op: 'ping' }));
       }
     }, 15_000);
@@ -542,21 +565,58 @@ export const App: React.FC = () => {
   }, [ticksMap, priceLevels, instruments, notify]);
 
   const handleSavePin = useCallback(
-    (code: string) => {
-      localStorage.setItem('opciya_pin', code);
-      setPinCode(code);
+    (hash: string) => {
+      writePinHash(hash);
+      setPinHash(hash);
       setPinSetupOpen(false);
-      notify('PIN-код (4 цифры) установлен', 'ok');
+      notify('PIN-код установлен (хранится в виде хэша)', 'ok');
     },
     [notify],
   );
 
   const handleClearPin = useCallback(() => {
-    localStorage.removeItem('opciya_pin');
-    setPinCode(null);
+    clearPinHash();
+    setPinHash(null);
     setPinLocked(false);
     notify('PIN-блокировка отключена', 'info');
   }, [notify]);
+
+  // Миграция старого открытого PIN (opciya_pin) в хэш
+  useEffect(() => {
+    void migrateLegacyPin().then((hash) => {
+      if (hash) {
+        setPinHash(hash);
+        if (!readPinHash()) setPinLocked(true);
+      }
+    });
+  }, []);
+
+  // Автоблокировка при возврате в приложение после долгого сворачивания.
+  // Порог 30 с нужен, чтобы не блокировать экран при выборе фото в чате.
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (hiddenAt && Date.now() - hiddenAt > 30_000 && readPinHash()) {
+        setPinLocked(true);
+      }
+      hiddenAt = 0;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Сохранение очереди чата
+  useEffect(() => {
+    try {
+      localStorage.setItem('opciya_chat_queue', JSON.stringify(chatOfflineQueue));
+    } catch {
+      // переполнение квоты (например, крупные вложения) — очередь продолжит жить в памяти
+    }
+  }, [chatOfflineQueue]);
 
   const handleChangeDailyRiskLimit = useCallback(
     (val: number | null) => {
@@ -875,6 +935,8 @@ export const App: React.FC = () => {
               wsConnected={wsConnected}
               onSendMessage={handleSendChat}
               onMarkRead={handleMarkChatRead}
+              offlineQueue={chatOfflineQueue}
+              setOfflineQueue={setChatOfflineQueue}
             />
           )}
 
@@ -898,7 +960,7 @@ export const App: React.FC = () => {
               onToggleWatchlist={handleToggleWatchlist}
               theme={theme}
               onToggleTheme={handleToggleTheme}
-              hasPin={Boolean(pinCode)}
+              hasPin={Boolean(pinHash)}
               onSetupPin={() => setPinSetupOpen(true)}
               onLockNow={() => setPinLocked(true)}
               onClearPin={handleClearPin}
@@ -943,9 +1005,9 @@ export const App: React.FC = () => {
           onToggleWatchlist={handleToggleWatchlist}
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          hasPin={Boolean(pinCode)}
+          hasPin={Boolean(pinHash)}
           onOpenPin={() => {
-            if (pinCode) setPinLocked(true);
+            if (pinHash) setPinLocked(true);
             else setPinSetupOpen(true);
           }}
           onOpenEducation={() => setEducationOpen(true)}
@@ -965,17 +1027,16 @@ export const App: React.FC = () => {
         {pinSetupOpen && (
           <PinLockOverlay
             mode="setup"
-            expectedPin={null}
-            onSuccess={handleSavePin}
+            onPinSet={handleSavePin}
             onCancel={() => setPinSetupOpen(false)}
           />
         )}
 
-        {pinLocked && pinCode && (
+        {pinLocked && pinHash && (
           <PinLockOverlay
             mode="unlock"
-            expectedPin={pinCode}
-            onSuccess={() => setPinLocked(false)}
+            expectedHash={pinHash}
+            onUnlocked={() => setPinLocked(false)}
             onResetPin={handleClearPin}
           />
         )}

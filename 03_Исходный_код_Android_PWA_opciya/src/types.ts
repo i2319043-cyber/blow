@@ -153,6 +153,14 @@ export interface ChatAttachment {
   exifStripped: boolean;
 }
 
+/** Неотправленное сообщение чата (офлайн-очередь, переживает перезапуск PWA) */
+export interface OfflineChatItem {
+  localId: string;
+  bodyText: string;
+  attachment: ChatAttachment | null;
+  createdAt: number;
+}
+
 export interface ChatMessage {
   id: string;
   threadUserId: string;
