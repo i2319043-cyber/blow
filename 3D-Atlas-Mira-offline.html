@@ -410,6 +410,52 @@ html.hc .search input,html.hc .pick,html.hc .sel,html.hc .modes .opt,html.hc .to
 .mode-more{opacity:.92}
 #toolsExtra{display:flex;flex-direction:column;gap:6px}
 #toolsMore{font-size:18px;font-weight:700}
+
+/* full-screen glass country dossier */
+.app.has-sel .panel{
+  position:fixed!important;inset:0!important;z-index:45!important;
+  width:auto!important;max-width:none!important;height:auto!important;max-height:none!important;
+  display:flex!important;flex-direction:column!important;
+  margin:0!important;border:0!important;border-radius:0!important;
+  background:rgba(5,14,28,.78)!important;
+  -webkit-backdrop-filter:blur(22px) saturate(1.45)!important;
+  backdrop-filter:blur(22px) saturate(1.45)!important;
+  box-shadow:none!important;
+  overflow:hidden!important;
+}
+.app:not(.has-sel) .panel{display:none!important}
+.panel .ph{
+  position:sticky;top:0;z-index:3;flex:none;
+  background:linear-gradient(180deg,rgba(8,20,36,.92),rgba(8,20,36,.78));
+  padding:16px 16px 10px;align-items:center;
+}
+.panel .close{
+  width:44px!important;height:44px!important;border-radius:12px!important;font-size:22px!important;flex:none;
+}
+.panel .tabs{flex:none;background:rgba(8,20,36,.55)}
+.panel .metric,.panel .marks{flex:none;margin:8px 16px}
+.panel .body{
+  flex:1!important;min-height:0!important;overflow:auto!important;-webkit-overflow-scrolling:touch;
+  padding:12px 18px 28px!important;max-height:none!important;
+}
+.panel .ph h1{font-size:22px}
+@media(min-width:800px){
+  .app.has-sel .panel{
+    inset:3vh auto 3vh 50%!important;
+    left:max(24px, calc(50vw - 420px))!important;
+    right:24px!important;
+    width:min(720px, calc(100vw - 48px))!important;
+    max-height:94vh!important;
+    border-radius:22px!important;
+    border:1px solid rgba(140,200,255,.28)!important;
+    box-shadow:0 24px 80px rgba(0,0,0,.45)!important;
+  }
+}
+html[data-theme="light"] .app.has-sel .panel{
+  background:rgba(244,248,252,.88)!important;
+}
+html[data-theme="light"] .panel .ph{background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(244,248,252,.88))}
+
 @media(max-width:760px){
   .tools{display:flex!important;flex-direction:column;grid-template-columns:unset!important;gap:6px;right:10px;bottom:10px;z-index:7}
   .tools button{width:36px;height:36px}
@@ -2807,7 +2853,7 @@ function renderPanel(){
     return;
   }
   const c=INFO[selected];
-  panel.innerHTML='<div class="ph"><div class="flag" aria-hidden="true">'+c.fl+'</div><div style="min-width:0"><h1>'+esc(cName(c))+'</h1><p>'+esc(cOff(c))+'</p></div><div class="acts"><button class="act" id="favBtn" aria-pressed="'+FAV.includes(selected)+'" aria-label="Избранное" title="Избранное">'+(FAV.includes(selected)?'★':'☆')+'</button><button class="act" id="cmpBtn" aria-label="Сравнить с другой страной" title="Сравнить с другой страной">⇄</button></div><button class="close" id="close" aria-label="Закрыть">✕</button></div>'+
+  panel.innerHTML='<div class="ph"><div class="flag" aria-hidden="true">'+c.fl+'</div><div style="min-width:0"><h1>'+esc(cName(c))+'</h1><p>'+esc(cOff(c))+'</p></div><div class="acts"><button class="act" id="favBtn" aria-pressed="'+FAV.includes(selected)+'" aria-label="Избранное" title="Избранное">'+(FAV.includes(selected)?'★':'☆')+'</button><button class="act" id="cmpBtn" aria-label="Сравнить с другой страной" title="Сравнить с другой страной">⇄</button></div><button class="close" id="close" aria-label="Закрыть карточку">✕</button></div>'+
     metricHtml(c)+marksHtml(selected)+'<div class="tabs" role="tablist">'+TABS.concat(st.tabs==='cmp'?[['cmp','Сравнение']]:[]).map(t=>'<button role="tab" data-tab="'+t[0]+'" aria-selected="'+(t[0]===st.tabs)+'">'+t[1]+'</button>').join('')+'</div><div class="body" id="pbody">'+tabHtml(st.tabs,c)+'</div>';
   afterTab(c);
 }
