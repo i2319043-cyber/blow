@@ -38,6 +38,9 @@ import { ChatView } from './components/ChatView';
 import { CabinetView } from './components/CabinetView';
 import { ToastItem, ToastLayer } from './components/ToastLayer';
 import { EducationModal } from './components/EducationModal';
+import { UpdateBanner } from './components/UpdateBanner';
+import { useServiceWorkerUpdate } from './pwa/useServiceWorkerUpdate';
+import { bindAndroidBackButton, isNative, syncStatusBar } from './utils/native';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { playSound } from './utils/sound';
 import { haptic } from './utils/haptics';
@@ -55,11 +58,18 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export const App: React.FC = () => {
+  const { updateAvailable, applyUpdate, dismiss: dismissUpdate } = useServiceWorkerUpdate();
+
   const [onboarded, setOnboarded] = useState<boolean>(
     () => localStorage.getItem('opciya_onboarded') === '1',
   );
   const [androidFrame, setAndroidFrame] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<NavTab>('chart');
+  // Стартовая вкладка: ?tab=… из manifest.shortcuts (PWA-ярлыки) или «График»
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('tab');
+    const allowed: NavTab[] = ['chart', 'signals', 'history', 'chat', 'cabinet'];
+    return allowed.includes(fromUrl as NavTab) ? (fromUrl as NavTab) : 'chart';
+  });
   const [appMode, setAppMode] = useState<AppMode>('EDUCATIONAL');
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [menuLayout, setMenuLayout] = useState<MenuLayout>('bottom');
@@ -107,6 +117,33 @@ export const App: React.FC = () => {
       return [];
     }
   });
+
+  // Состояние оверлеев для нативной кнопки «Назад» читаем через ref,
+  // чтобы не переподписывать слушатель Capacitor на каждый рендер.
+  const backStateRef = useRef({ menuOpen: false, educationOpen: false, pinSetupOpen: false, tab: 'chart' as NavTab });
+
+  useEffect(() => {
+    backStateRef.current = { menuOpen, educationOpen, pinSetupOpen, tab: activeTab };
+  }, [menuOpen, educationOpen, pinSetupOpen, activeTab]);
+
+  // Статус-бар Android — часть темы, а не отдельная настройка
+  useEffect(() => {
+    void syncStatusBar(theme);
+  }, [theme]);
+
+  useEffect(() => bindAndroidBackButton({
+    onCloseOverlay: () => {
+      const s = backStateRef.current;
+      if (s.menuOpen) { setMenuOpen(false); return true; }
+      if (s.educationOpen) { setEducationOpen(false); return true; }
+      if (s.pinSetupOpen) { setPinSetupOpen(false); return true; }
+      return false;
+    },
+    onGoBack: () => {
+      if (backStateRef.current.tab !== 'chart') { setActiveTab('chart'); return true; }
+      return false;
+    },
+  }), []);
   const [priceLevels, setPriceLevels] = useState<PriceLevel[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('opciya_levels') || '[]');
@@ -1077,6 +1114,8 @@ export const App: React.FC = () => {
           />
         )}
       </div>
+
+      <UpdateBanner open={updateAvailable} onApply={applyUpdate} onDismiss={dismissUpdate} />
 
       <ToastLayer toasts={toasts} />
 

@@ -10,3 +10,12 @@ google_drive/
 # Рантайм-данные сервера (создаются при запуске)
 server/data/
 **/server/data/
+
+# Capacitor: папка android/ генерируется `npx cap add android` и не коммитится
+03_Исходный_код_Android_PWA_opciya/android/
+**/android/app/build/
+**/android/.gradle/
+
+# Покрытие тестов и кэш Vitest
+coverage/
+**/.vitest/

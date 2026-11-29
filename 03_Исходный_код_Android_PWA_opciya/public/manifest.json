@@ -1,13 +1,19 @@
 {
+  "id": "/?source=pwa",
   "name": "Опция — Учебный тренажёр прогнозов",
   "short_name": "Опция",
   "description": "Мобильный учебный тренажёр прогнозирования рыночных котировок на виртуальных баллах",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
   "background_color": "#0B1120",
   "theme_color": "#0B1120",
   "lang": "ru",
+  "dir": "ltr",
+  "categories": ["finance", "education"],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/icon-192.png",
@@ -38,6 +44,29 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "График и прогноз",
+      "short_name": "График",
+      "description": "Открыть график выбранного инструмента",
+      "url": "/?tab=chart",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "История и аналитика",
+      "short_name": "История",
+      "description": "Разбор прогнозов по сроку, причине входа и сессии",
+      "url": "/?tab=history",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Кабинет",
+      "short_name": "Кабинет",
+      "description": "Баланс, журнал операций, настройки",
+      "url": "/?tab=cabinet",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

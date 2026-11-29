@@ -840,3 +840,84 @@ Refresh-токен — 32 случайных байта (`base64url`, 43 сим�
 - сборка 5s-свечей из `market_ticks` в TimescaleDB — задача вместе с переездом (сейчас свечи считаются в памяти);
 - JWT подписан одним HMAC-секретом инсталляции: ротация ключей (`kid`, две активные подписи) не сделана — контракт клиента к этому готов;
 - Redis-клиент без TLS/кластера/пула: для учебного стенда достаточно, для продакшна — заменить на `ioredis` за тем же интерфейсом.
+
+## 22. Изменения v3.14 — Этап 5: Android PWA/APK, автотесты QA-01…QA-14, CI, политика прототипа
+
+### 22.1 PWA и подготовка APK
+
+Иконки уже были растровыми нужных размеров (`192`, `512`, `maskable 192/512`, `apple-touch-icon 180`) —
+добавлены проверки, что манифест ссылается на все из них. Манифест дополнен: `id`, `scope`,
+`display_override: [standalone, minimal-ui]`, `categories: [finance, education]`, `lang/dir`,
+`prefer_related_applications: false` и `shortcuts` (График / История / Кабинет → `/?tab=…`).
+Чтобы ярлыки работали, `App.tsx` читает стартовую вкладку из `?tab=` (с белым списком значений).
+
+`public/sw.js` переписан (v4):
+- навигация — **network-first** с фолбэком на закэшированный `index.html` (после деплоя открывается новая версия, офлайн — старая);
+- `/assets/*` — **cache-first** (в имени файла хэш, содержимое неизменяемо);
+- иконки/manifest — **stale-while-revalidate**;
+- `/api/*`, `/ws`, чужие origin и не-GET — без кэша;
+- `skipWaiting` **только по команде клиента**: новый SW ждёт в `waiting`, приложение показывает
+  баннер «Доступна новая версия — Обновить», кнопка шлёт `SKIP_WAITING`, перезагрузка идёт по
+  `controllerchange` (плюс страховочный таймаут 2.5 с). Автоматический `skipWaiting` убран:
+  он подменял ассеты посреди ввода ставки.
+- Регистрация и логика обновления — `src/pwa/useServiceWorkerUpdate.ts` + `src/components/UpdateBanner.tsx`
+  (намеренно не modal: можно продолжить работу и обновиться позже). В dev-режиме SW не регистрируется.
+
+`index.html`: убран `maximum-scale=1.0, user-scalable=no` (Lighthouse a11y), оставлен
+`viewport-fit=cover`; pinch на графике изолирован `touch-none`, поэтому зум страницы не мешает.
+
+`capacitor.config.ts` переписан на типизированный `CapacitorConfig` + блок `plugins.StatusBar`.
+Установлены плагины `@capacitor/status-bar`, `@capacitor/haptics`, `@capacitor/app` (и `cli`/`android` в dev).
+`src/utils/native.ts`: `syncStatusBar(theme)` (стиль иконок и фон под тему), `nativeHaptic(kind)`
+(в WebView `navigator.vibrate` нет — вибрация через Haptics), `bindAndroidBackButton(...)` —
+«Назад» сначала закрывает меню/модалку/PIN, затем возвращает на график, затем `minimizeApp()`.
+Всё под `Capacitor.isNativePlatform()`, в браузере — no-op. Добавлены скрипты `cap:sync`, `cap:open`.
+Проверено: `npx cap add android` на копии проекта создаёт платформу и находит ровно 3 плагина
+(`app@7.1.2`, `haptics@7.0.5`, `status-bar@7.0.6`); Gradle-сборка APK не запускалась (нет Android SDK).
+
+Прод-раздача (`server/index.ts`): `index.html` теперь тоже `no-cache`, а `/assets/*` — `max-age=31536000, immutable`.
+Проверено на прод-инстансе: `sw.js`/`manifest.json` → `Cache-Control: no-cache`, `/assets/*.js` → immutable,
+`/?tab=history` → 200, health → `sqlite`.
+
+### 22.2 Автотесты (Vitest) и CI
+
+Добавлен Vitest (`npm test`, `npm run test:watch`), конфиг `vitest.config.ts`: node-окружение,
+файлы последовательно (`fileParallelism: false`), таймауты 90 с из-за ожидания экспирации.
+
+Чтобы формулы можно было тестировать без HTTP, из серверного кода вынесены чистые модули
+(поведение не менялось — движок и воркер расчёта импортируют их же):
+- `server/corridorMath.ts` — сезонность `s(h)` по UTC, λ = 2^(−1/60), EWMA с винзоризацией ±5σ,
+  смешивание `v_now/v_long` на горизонте, сезонная сумма, `corridorBounds`, `minHalfWidth`, floor/ceil по шагу;
+- `server/settlement.ts` — `resolveOutcome` (HIGHER/LOWER/CORRIDOR, равенство → REFUNDED, границы включены),
+  `settlementMaxDelayMs` (3 с / 5 с), `payoutForWin`, `netDeltaFor`, допуск проскальзывания, TTL Quote Lock;
+- `server/stats.ts` — `wilsonCI95`, `breakevenPct`, `expectedValue` (перенесено из `signalEngine.ts`).
+`server/store.ts` получил `DATA_DIR` (отдельный каталог данных для тестов/второго инстанса) и экспорт класса `AppStore`.
+
+Тесты (62 шт., ~82 с):
+- `tests/unit/corridorMath.test.ts` (15) — нормировка сезонности, один шаг EWMA, винзоризация выброса,
+  веса смешивания на T=0/полураспад/10 полураспадов, рост σ с горизонтом, floor/ceil, монотонность ширины;
+- `tests/unit/settlement.test.ts` (14) — все правила HIGHER/LOWER/CORRIDOR, равенство, невалидные границы,
+  3/5 с, TTL, допуск проскальзывания, выплаты и EV(−10 % при p=0,5);
+- `tests/unit/stats.test.ts` (8) — Wilson сверен с независимой реализацией, 56/100 → 46,2–65,3 %, границы [0;100];
+- `tests/unit/ledger.test.ts` (12) — инвариант `balance = Σdelta`, идемпотентность по ключу, запрет минуса,
+  неизменность старых строк, WON/LOST/REFUNDED/VOIDED, терминальность, clientRequestId, сброс баланса;
+- `tests/api/qa.test.ts` (13 кейсов на 14 сценариев) — QA-01…QA-14 на живом сервере (`tests/api/harness.ts`
+  поднимает `tsx server/index.ts` на свободном порту с `DATA_DIR` в temp и `STORE_BACKEND=json`).
+
+Соответствие QA-сценариям (таблица продублирована в шапке `qa.test.ts`): QA-01 health/лента,
+QA-02 согласие 152-ФЗ, QA-03 HIGHER, QA-04 LOWER, QA-05 CORRIDOR (границы включены), QA-06 Quote Lock
+(QUOTE_USED/QUOTE_EXPIRED), QA-07 проскальзывание (QUOTE_SLIPPAGE), QA-08 STALE, QA-09 CLOSED,
+QA-10 VOIDED после max_settlement_delay, QA-11 блокировка+аудит, QA-12 сброс баланса при активном прогнозе,
+QA-13 идемпотентность, QA-14 лимит частоты (429 + Retry-After).
+
+CI — `.github/workflows/ci.yml` (в корне репозитория): Node 22, `npm ci`, `npm run typecheck`,
+`npm test`, `npm run build`, выгрузка `dist` артефактом. В `package.json` добавлены `engines.node >= 22`
+и агрегат `npm run ci`.
+
+### 22.3 Политика автономного HTML-прототипа
+
+`02_Автономный_HTML_прототип/Опция_прототип_Android.html` **зафиксирован как архивный демо-снимок v3.0**
+и не синхронизируется. В файл добавлен `<!-- архив -->`-баннер, рядом создан `README.md` с обоснованием:
+прототип выполнил роль согласования UX (веха 1.1), а его ручная синхронизация с React-клиентом означала бы
+вторую кодовую базу; «живая» демонстрация теперь дешевле в реальном клиенте (`npm run dev`).
+`user-scalable=no` в прототипе оставлен намеренно как историческая деталь, в актуальном клиенте он снят.

@@ -21,6 +21,7 @@ import {
   nextMarketOpenMs,
 } from './marketHours.js';
 import { corridorEngine } from './corridorEngine.js';
+import { resolveOutcome, settlementMaxDelayMs } from './settlement.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
 import { rateLimit, rateLimitStats } from './rateLimit.js';
@@ -960,7 +961,7 @@ function runSettlementPass() {
     const tick = marketData.getLatestTick(f.symbol);
     // ТЗ п.2.2: max_settlement_delay — 3 с для 30 с–5 мин, 5 с для 15 мин–6 ч.
     // При превышении прогноз аннулируется (VOIDED) с полным возвратом баллов.
-    const maxDelayMs = f.durationSec <= 300 ? 3_000 : 5_000;
+    const maxDelayMs = settlementMaxDelayMs(f.durationSec);
 
     // If feed is forced STALE or CLOSED past maxDelayMs, void & refund cleanly (QA-08)
     if (!tick || tick.status !== 'ONLINE') {
@@ -984,17 +985,21 @@ function runSettlementPass() {
     if (tick.ts < f.expiresAt) continue;
 
     const pEnd = tick.mid;
-    let outcome: 'WON' | 'LOST' | 'REFUNDED';
-    if (f.direction === 'HIGHER') {
-      outcome = pEnd > f.p0 ? 'WON' : pEnd === f.p0 ? 'REFUNDED' : 'LOST';
-    } else if (f.direction === 'LOWER') {
-      outcome = pEnd < f.p0 ? 'WON' : pEnd === f.p0 ? 'REFUNDED' : 'LOST';
-    } else {
-      // Corridor: L <= P_end <= U (inclusive)
-      outcome =
-        f.lowerBound !== null && f.upperBound !== null && pEnd >= f.lowerBound && pEnd <= f.upperBound
-          ? 'WON'
-          : 'LOST';
+    // Правила ТЗ п.2.2/2.4 живут в server/settlement.ts и покрыты unit-тестами.
+    const outcome = resolveOutcome(f.direction, f.p0, pEnd, f.lowerBound, f.upperBound);
+    if (!outcome) {
+      // Некорректный коридор (нет границ / L ≥ U) — не угадываем, а аннулируем.
+      const voided = store.settleForecast(f.id, 'VOIDED', pEnd, tick.tickId);
+      if (voided) {
+        broadcastToUser(f.userId, {
+          ch: 'forecasts:self',
+          event: 'FORECAST_SETTLED',
+          forecast: voided.forecast,
+          balanceAfter: voided.balanceAfter,
+          lockedStake: store.getLockedStake(f.userId),
+        });
+      }
+      continue;
     }
 
     const settled = store.settleForecast(f.id, outcome, pEnd, tick.tickId);
@@ -1025,8 +1030,13 @@ if (isProduction && fs.existsSync(DIST_DIR)) {
       maxAge: '1h',
       setHeaders: (res, filePath) => {
         // service worker и manifest не кэшируем — иначе обновления не доезжают
-        if (/(sw\.js|manifest\.json)$/.test(filePath)) {
+        if (/(sw\.js|manifest\.json|index\.html)$/.test(filePath)) {
           res.setHeader('Cache-Control', 'no-cache');
+        }
+        // Ассеты Vite содержат хэш в имени, поэтому их можно кэшировать «навсегда»:
+        // после деплоя меняется имя файла, а не содержимое старого.
+        if (/[\\/]assets[\\/]/.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
       },
     }),

@@ -11,7 +11,6 @@ import { INSTRUMENTS, marketData } from './marketData.js';
 import { store } from './store.js';
 
 const STRATEGY_VERSION = 'v1.0';
-const MIN_SAMPLE_FOR_STATS = 50;
 
 function calcEMA(values: number[], period: number): number[] {
   if (values.length === 0) return [];
@@ -94,20 +93,11 @@ function calcATR(candles: Candle[], period = 14): number[] {
 }
 
 /**
- * 95% Wilson Score Confidence Interval (z = 1.96) per Section 5.3 of TZ v1.0.
+ * 95% Wilson Score CI и порог безубыточности живут в server/stats.ts —
+ * чистый модуль без стора и фида, покрытый unit-тестами.
  */
-export function wilsonCI95(wins: number, n: number): { low: number; high: number } {
-  if (n <= 0) return { low: 0, high: 0 };
-  const z = 1.96;
-  const p = wins / n;
-  const denom = 1 + (z * z) / n;
-  const center = (p + (z * z) / (2 * n)) / denom;
-  const half = (z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / denom;
-  return {
-    low: Math.max(0, Math.round((center - half) * 1000) / 10),
-    high: Math.min(100, Math.round((center + half) * 1000) / 10),
-  };
-}
+export { wilsonCI95, MIN_SAMPLE_FOR_STATS, breakevenPct } from './stats.js';
+import { MIN_SAMPLE_FOR_STATS, wilsonCI95 } from './stats.js';
 
 export class SignalEngine extends EventEmitter {
   private lastCooldown = new Map<string, number>();

@@ -1,8 +1,10 @@
 /**
- * Виброотклик (Этап 3, Android-эргономика).
+ * Виброотклик (Этап 3, Android-эргономика; Этап 5 — нативный движок).
  *
- * Использует `navigator.vibrate` (Android/Chrome). На iOS API отсутствует —
- * вызовы тихо игнорируются, интерфейс не деградирует.
+ * В APK (Capacitor) вибрация идёт через `@capacitor/haptics` — в WebView
+ * `navigator.vibrate` часто отсутствует. В браузере/PWA остаётся
+ * `navigator.vibrate`. На iOS обоих API нет — вызовы тихо игнорируются,
+ * интерфейс не деградирует.
  * Настройка хранится в localStorage и переключается в Кабинете; по умолчанию включена.
  */
 const STORAGE_KEY = 'opciya_haptics_enabled';
@@ -36,11 +38,27 @@ export function setHapticsEnabled(enabled: boolean): void {
   if (enabled) haptic('tap');
 }
 
+import { isNative, nativeHaptic, type HapticKind } from './native';
+
 type VibratingNavigator = Navigator & { vibrate?: (pattern: number | number[]) => boolean };
+
+/** Соответствие паттернов приложения нативным типам хаптики. */
+const NATIVE_MAP: Record<HapticPattern, HapticKind> = {
+  tap: 'light',
+  open: 'medium',
+  win: 'success',
+  lose: 'heavy',
+  alert: 'warning',
+  error: 'error',
+};
 
 /** Короткий тактильный отклик; молча выходит, если API или настройка недоступны. */
 export function haptic(pattern: HapticPattern = 'tap'): void {
   if (!hapticsEnabled()) return;
+  if (isNative()) {
+    void nativeHaptic(NATIVE_MAP[pattern]);
+    return;
+  }
   const nav = typeof navigator === 'undefined' ? null : (navigator as VibratingNavigator);
   if (!nav?.vibrate) return;
   try {

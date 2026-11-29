@@ -19,7 +19,11 @@ import {
   UserStatus,
 } from '../src/types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'server/data');
+/**
+ * Каталог данных. `DATA_DIR` позволяет запускать второй инстанс (и автотесты)
+ * на отдельной копии стора, не задевая рабочие `server/data`.
+ */
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'server/data'));
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 const STORE_TMP_PATH = path.join(DATA_DIR, 'store.json.tmp');
 const STORE_BAK_PATH = path.join(DATA_DIR, 'store.json.bak');
@@ -72,7 +76,7 @@ export interface SignalCounter {
   refunds: number;
 }
 
-class AppStore {
+export class AppStore {
   private data: PersistedData;
   private saveTimer: NodeJS.Timeout | null = null;
   /** Последний успешно записанный (валидный) снимок — источник бэкапа. */

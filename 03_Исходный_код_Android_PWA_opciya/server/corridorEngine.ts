@@ -2,41 +2,20 @@ import { v4 as uuidv4 } from 'uuid';
 import { CorridorQuote } from '../src/types.js';
 import { marketData } from './marketData.js';
 import { resolveQuantile } from './quantiles.js';
+import {
+  LAMBDA_60M,
+  corridorBounds,
+  diurnalSeasonality,
+  ewmaVariance,
+  minHalfWidth,
+  sigmaForHorizon,
+} from './corridorMath.js';
+import { corridorSlippageTolerance, quoteLockTtlMs } from './settlement.js';
 
 const ALGO_VERSION = 'corridor-ewma-v1.1';
-const LAMBDA_60M = Math.pow(2, -1 / 60); // ≈ 0.988514
-const HALF_LIFE_H = 120; // minutes
 
 interface StoredQuote extends CorridorQuote {
   consumed: boolean;
-}
-
-/**
- * Diurnal FX/Metal volatility seasonality curve s(hourUtc), normalized so mean(s^2) ≈ 1.
- * Mirrors Asian calm vs London/NY overlap activity (Sec. 2.4 Step 2).
- */
-function diurnalSeasonality(utcTimestampMs: number): number {
-  const hour = new Date(utcTimestampMs).getUTCHours();
-  // Hourly multipliers normalized around RMS = 1.0
-  const profile = [
-    0.76, 0.74, 0.76, 0.79, 0.82, 0.86, // 00-05 UTC (Asia)
-    0.94, 1.06, 1.18, 1.15, 1.08, 1.04, // 06-11 UTC (London open)
-    1.16, 1.28, 1.32, 1.24, 1.12, 1.02, // 12-17 UTC (London/NY overlap)
-    0.92, 0.86, 0.82, 0.80, 0.78, 0.76, // 18-23 UTC (Late NY / rollover)
-  ];
-  return profile[hour] ?? 1.0;
-}
-
-function floorTick(val: number, tick: number, decimals: number): number {
-  const v = Math.floor(val / tick) * tick;
-  const f = Math.pow(10, decimals);
-  return Math.round(v * f) / f;
-}
-
-function ceilTick(val: number, tick: number, decimals: number): number {
-  const v = Math.ceil(val / tick) * tick;
-  const f = Math.pow(10, decimals);
-  return Math.round(v * f) / f;
 }
 
 /**
@@ -92,8 +71,8 @@ export class CorridorEngine {
     const inst = marketData.getInstrument(symbol);
     const tick = marketData.getLatestTick(symbol);
     const now = Date.now();
-    // ТЗ п.2.4.7: Quote Lock TTL 3 с, для срока 30 с — 1 с
-    const ttlMs = durationSec <= 30 ? 1000 : 3000;
+    // ТЗ п.2.4.7: Quote Lock TTL 3 с, для срока 30 с — 1 с (server/settlement.ts)
+    const ttlMs = quoteLockTtlMs(durationSec);
 
     const makeUnavailable = (reason: string): CorridorQuote => ({
       quoteId: '',
@@ -135,9 +114,10 @@ export class CorridorEngine {
       return makeUnavailable('Недостаточно минутной истории для расчёта волатильности');
     }
 
-    // Step 1 & 2 & 3: Log returns + seasonality + EWMA with ±5σ winsorization
-    const deseasonalizedSq: number[] = [];
-    let vEwma = inst.baseVol1m * inst.baseVol1m;
+    // Step 1 & 2: лог-доходности и десезонализация; ±5σ-винзоризация и EWMA —
+    // в чистой функции `ewmaVariance` (server/corridorMath.ts), покрытой тестами.
+    const returns: Array<{ r: number; s: number }> = [];
+    let vProbe = inst.baseVol1m * inst.baseVol1m;
 
     for (let i = 1; i < bars.length; i++) {
       const prev = bars[i - 1];
@@ -147,7 +127,7 @@ export class CorridorEngine {
       const r = Math.log(curr.close / prev.close);
       const s = diurnalSeasonality(curr.time * 1000);
       const rAdj = r / s;
-      const sigmaPrev = Math.sqrt(Math.max(vEwma, 1e-12));
+      const sigmaPrev = Math.sqrt(Math.max(vProbe, 1e-12));
 
       // Check 5σ shock on the very latest closed bar
       if (i === bars.length - 1 && Math.abs(rAdj) > 5 * sigmaPrev && Math.abs(r) > inst.baseVol1m * 5) {
@@ -157,38 +137,20 @@ export class CorridorEngine {
       }
 
       const clipped = Math.max(-5 * sigmaPrev, Math.min(5 * sigmaPrev, rAdj));
-      const sq = clipped * clipped;
-      deseasonalizedSq.push(sq);
-      vEwma = LAMBDA_60M * vEwma + (1 - LAMBDA_60M) * sq;
+      vProbe = LAMBDA_60M * vProbe + (1 - LAMBDA_60M) * clipped * clipped;
+      returns.push({ r, s });
     }
 
-    const vLongRaw =
-      deseasonalizedSq.length > 0
-        ? deseasonalizedSq.reduce((a, b) => a + b, 0) / deseasonalizedSq.length
-        : inst.baseVol1m * inst.baseVol1m;
+    const { vEwma, vLongRaw } = ewmaVariance(returns, inst.baseVol1m * inst.baseVol1m);
 
     // Floor variance at realistic baseline microstructure floor (important on quiet Sunday Kraken bars)
     const minVar = Math.pow(inst.baseVol1m * 0.45, 2);
     const vNow = Math.max(vEwma, minVar);
     const vLong = Math.max(vLongRaw, minVar);
 
-    // Step 4: Horizon T in minutes + seasonal sum over future minutes
+    // Step 3 & 4: смешивание на горизонте T + сезонная сумма будущих минут
     const tMin = durationSec / 60;
-    const w = Math.pow(2, -tMin / HALF_LIFE_H);
-    const blendedVar = w * vNow + (1 - w) * vLong;
-
-    let seasonalSum = 0;
-    const wholeMins = Math.floor(tMin);
-    const fracMin = tMin - wholeMins;
-    for (let j = 1; j <= wholeMins; j++) {
-      const s = diurnalSeasonality(now + j * 60_000);
-      seasonalSum += s * s;
-    }
-    if (fracMin > 0) {
-      const s = diurnalSeasonality(now + (wholeMins + 1) * 60_000);
-      seasonalSum += fracMin * s * s;
-    }
-    let sigmaT = Math.sqrt(blendedVar * Math.max(seasonalSum, 0.1));
+    let sigmaT = sigmaForHorizon(vNow, vLong, tMin, now);
 
     // Для сроков до 1 минуты учитываем короткий 15-секундный контур:
     // он ловит всплеск микроструктуры быстрее минутного EWMA. Берём максимум,
@@ -230,17 +192,22 @@ export class CorridorEngine {
 
     const p0 = tick.mid;
     const halfWidthPrice = p0 * h;
-    const minHalfWidth = Math.max(3 * tick.spread, 5 * inst.tickSize);
+    const minWidth = minHalfWidth(tick.spread, inst.tickSize);
 
     // Per Sec. 2.4: do NOT artificially widen corridor if narrower than min threshold
-    if (halfWidthPrice < minHalfWidth) {
+    if (halfWidthPrice < minWidth) {
       return makeUnavailable(
         `Коридор слишком узок относительно спреда (h < max(3·spread, 5·tick)) — выберите больший срок`,
       );
     }
 
-    const lower = floorTick(p0 * Math.exp(-h), inst.tickSize, inst.decimals);
-    const upper = ceilTick(p0 * Math.exp(h), inst.tickSize, inst.decimals);
+    const { lower, upper } = corridorBounds({
+      p0,
+      sigmaT,
+      q: qVal,
+      tickSize: inst.tickSize,
+      decimals: inst.decimals,
+    });
     const halfWidthPips = Math.round(((upper - lower) / 2 / inst.pipSize) * 100) / 100;
 
     const quote: StoredQuote = {
@@ -293,9 +260,8 @@ export class CorridorEngine {
     if (!tick) {
       return { ok: false, code: 'NO_FEED', message: 'Нет актуальной котировки.' };
     }
-    const halfWidth = (q.upper - q.lower) / 2;
     const shift = Math.abs(tick.mid - q.p0);
-    if (shift > 0.1 * halfWidth) {
+    if (shift > corridorSlippageTolerance(q.lower, q.upper)) {
       return {
         ok: false,
         code: 'QUOTE_SLIPPAGE',

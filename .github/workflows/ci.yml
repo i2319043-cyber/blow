@@ -1,0 +1,57 @@
+# CI приложения «Опция» (Этап 5).
+#
+# Один джоб: typecheck → тесты → сборка. Почему не матрица версий Node:
+# сервер использует `node:sqlite` (стабилен с Node 22) и требует >= 22,
+# поэтому фиксируем одну версию — ту же, что в README и на стенде.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: typecheck · test · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 03_Исходный_код_Android_PWA_opciya
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 03_Исходный_код_Android_PWA_opciya/package-lock.json
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: Проверка типов
+        run: npm run typecheck
+
+      - name: Unit + интеграционные тесты (QA-01…QA-14)
+        run: npm test
+        env:
+          # Тесты поднимают свой сервер на свободном порту и в temp-каталоге;
+          # секрет и режим фида задаются в tests/api/harness.ts.
+          CI: 'true'
+
+      - name: Сборка клиента
+        run: npm run build
+
+      - name: Артефакт сборки (dist)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opciya-dist
+          path: 03_Исходный_код_Android_PWA_opciya/dist
+          retention-days: 7
