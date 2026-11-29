@@ -862,7 +862,7 @@ export const App: React.FC = () => {
         className={`relative w-full flex flex-col bg-[#0B1120] text-slate-100 min-h-screen sm:min-h-[820px] ${
           androidFrame
             ? 'max-w-[430px] sm:rounded-[28px] sm:border sm:border-slate-700/80 sm:shadow-2xl sm:shadow-black/80 sm:overflow-hidden'
-            : 'max-w-[960px] sm:rounded-2xl sm:border sm:border-slate-800 sm:overflow-hidden'
+            : 'max-w-[960px] xl:max-w-[1280px] sm:rounded-2xl sm:border sm:border-slate-800 sm:overflow-hidden'
         }`}
       >
         <TopBar
@@ -886,7 +886,14 @@ export const App: React.FC = () => {
 
         <main className="flex-1 overflow-y-auto">
           {activeTab === 'chart' && (
-            <>
+            <div
+              className={`pb-2 ${
+                androidFrame
+                  ? ''
+                  : 'lg:grid lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] lg:items-start lg:gap-3 lg:px-1.5'
+              }`}
+            >
+              <div className="min-w-0">
               <ActiveForecasts
                 forecasts={activeForecasts}
                 instruments={enrichedInstruments}
@@ -912,6 +919,9 @@ export const App: React.FC = () => {
                 theme={theme}
               />
 
+              </div>
+
+              <div className={androidFrame ? '' : 'lg:sticky lg:top-2'}>
               <ForecastPanel
                 symbol={selectedSymbol}
                 decimals={activeInstrument?.decimals ?? 5}
@@ -932,7 +942,8 @@ export const App: React.FC = () => {
                 dailyRiskLimit={dailyRiskLimit}
                 todayNetPoints={todayNetPoints}
               />
-            </>
+              </div>
+            </div>
           )}
 
           {activeTab === 'signals' && (

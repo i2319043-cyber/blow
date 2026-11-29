@@ -46,47 +46,65 @@
   animation: pulse-soft 1.8s ease-in-out infinite;
 }
 
-/* Crisp Daylight Android Theme (.theme-light) */
+/* Crisp Daylight theme — палитра в токенах (единый источник правды).
+   Утилиты Tailwind в разметке заданы literal-классами, поэтому переопределяем
+   их селекторами ниже; !important здесь — механизм приоритета, а не палитра. */
 .theme-light {
-  background-color: #e2e8f0 !important;
-  color: #0f172a !important;
+  --lt-canvas: #e2e8f0;
+  --lt-surface: #f8fafc;
+  --lt-card: #ffffff;
+  --lt-control: #f1f5f9;
+  --lt-elevated: #e2e8f0;
+  --lt-border: #cbd5e1;
+  --lt-text: #0f172a;
+  --lt-text-soft: #334155;
+  --lt-text-muted: #475569;
+  --lt-text-faint: #64748b;
+  --lt-up: #059669;
+  --lt-down: #dc2626;
+  --lt-warn: #b45309;
+  --lt-accent: #1d4ed8;
+  --lt-on-accent: #ffffff;
+
+  background-color: var(--lt-canvas) !important;
+  color: var(--lt-text) !important;
 }
 .theme-light .bg-\[\#060B16\] {
-  background-color: #e2e8f0 !important;
+  background-color: var(--lt-canvas) !important;
 }
 .theme-light .bg-\[\#0B1120\],
 .theme-light .bg-\[\#0B1120\]\/95,
 .theme-light .bg-\[\#0B1120\]\/80,
 .theme-light .bg-\[\#0B1120\]\/60 {
-  background-color: #f8fafc !important;
+  background-color: var(--lt-surface) !important;
 }
 .theme-light .bg-\[\#0F172A\],
 .theme-light .bg-\[\#0F172A\]\/95,
 .theme-light .bg-\[\#0F172A\]\/80,
 .theme-light .bg-\[\#0F172A\]\/60 {
-  background-color: #ffffff !important;
+  background-color: var(--lt-card) !important;
 }
 .theme-light .bg-\[\#131C31\],
 .theme-light .bg-\[\#131C31\]\/60,
 .theme-light .bg-slate-800,
 .theme-light .bg-slate-800\/90,
 .theme-light .bg-slate-900 {
-  background-color: #f1f5f9 !important;
+  background-color: var(--lt-control) !important;
 }
 .theme-light .bg-\[\#1B2640\] {
-  background-color: #e2e8f0 !important;
+  background-color: var(--lt-elevated) !important;
 }
 .theme-light .border-slate-800,
 .theme-light .border-slate-800\/80,
 .theme-light .border-slate-800\/60,
 .theme-light .border-slate-700,
 .theme-light .border-slate-700\/60 {
-  border-color: #cbd5e1 !important;
+  border-color: var(--lt-border) !important;
 }
 .theme-light .text-white:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-amber-600):not(.bg-sky-600),
 .theme-light .text-slate-100,
 .theme-light .text-slate-200 {
-  color: #0f172a !important;
+  color: var(--lt-text) !important;
 }
 .theme-light .bg-blue-600,
 .theme-light .bg-blue-600 *,
@@ -96,34 +114,33 @@
 .theme-light .bg-rose-600 *,
 .theme-light .bg-amber-600,
 .theme-light .bg-amber-600 * {
-  color: #ffffff !important;
+  color: var(--lt-on-accent) !important;
 }
 .theme-light .text-slate-300 {
-  color: #334155 !important;
+  color: var(--lt-text-soft) !important;
 }
 .theme-light .text-slate-400 {
-  color: #475569 !important;
+  color: var(--lt-text-muted) !important;
 }
 .theme-light .text-slate-500 {
-  color: #64748b !important;
+  color: var(--lt-text-faint) !important;
 }
 .theme-light .text-emerald-300,
 .theme-light .text-emerald-400 {
-  color: #059669 !important;
+  color: var(--lt-up) !important;
 }
 .theme-light .text-rose-300,
 .theme-light .text-rose-400 {
-  color: #dc2626 !important;
+  color: var(--lt-down) !important;
 }
 .theme-light .text-amber-200,
 .theme-light .text-amber-300,
 .theme-light .text-amber-400 {
-  color: #b45309 !important;
+  color: var(--lt-warn) !important;
 }
 .theme-light .text-blue-200,
 .theme-light .text-blue-300,
 .theme-light .text-sky-200,
 .theme-light .text-sky-300 {
-  color: #1d4ed8 !important;
+  color: var(--lt-accent) !important;
 }
-

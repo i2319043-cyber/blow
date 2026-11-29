@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, BookOpen, Calculator, TrendingUp, MoveHorizontal, Activity } from 'lucide-react';
+import { X, BookOpen, Calculator, TrendingUp, MoveHorizontal, Activity, CheckCircle2, Circle } from 'lucide-react';
 import { DEFAULT_PAYOUT_K } from '../types';
 
 interface EducationModalProps {
@@ -7,8 +7,29 @@ interface EducationModalProps {
   onClose: () => void;
 }
 
+const CHECKLIST_KEY = 'opciya_checklist_v1';
+
+const CHECKLIST_ITEMS: { id: string; title: string; hint: string }[] = [
+  { id: 'ev', title: 'Понять порог безубыточности', hint: 'При k = 0,80 нужно ≥ 55,6 % верных прогнозов — иначе EV отрицательное.' },
+  { id: 'limit', title: 'Задать дневной стоп-лимит', hint: 'Кабинет → «Дневной стоп-лимит». При достижении новые прогнозы блокируются до конца дня (UTC).' },
+  { id: 'tag', title: 'Сделать 10 прогнозов с причиной входа', hint: 'Чипы SIGNAL / TREND / LEVEL / RANGE / TEST — так аналитика в Истории покажет, что реально работает.' },
+  { id: 'review', title: 'Разобрать аналитику в Истории', hint: 'Разрезы по сроку, тегу и торговой сессии; ищите сегменты с точностью выше 55,6 %.' },
+  { id: 'ledger', title: 'Сверить ledger', hint: 'Кабинет → журнал операций. Записи append-only: баланс всегда объясним.' },
+  { id: 'protect', title: 'Защитить вход', hint: 'PIN-код, виброотклик и уведомления о расчётах — чтобы не пропустить экспирацию.' },
+];
+
+function loadChecklist(): string[] {
+  try {
+    const raw = localStorage.getItem(CHECKLIST_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose }) => {
-  const [tab, setTab] = useState<'calc' | 'guide'>('calc');
+  const [tab, setTab] = useState<'calc' | 'guide' | 'checklist'>('calc');
+  const [done, setDone] = useState<string[]>(loadChecklist);
   const [accuracyPct, setAccuracyPct] = useState<number>(56);
   const [stake, setStake] = useState<number>(500);
   const [count, setCount] = useState<number>(100);
@@ -48,7 +69,7 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
         </div>
 
         {/* Sub-tabs */}
-        <div className="grid grid-cols-2 gap-1 bg-[#131C31] p-1 rounded-xl border border-slate-800">
+        <div className="grid grid-cols-3 gap-1 bg-[#131C31] p-1 rounded-xl border border-slate-800">
           <button
             type="button"
             onClick={() => setTab('calc')}
@@ -68,6 +89,16 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
           >
             <BookOpen className="w-3.5 h-3.5" />
             Шпаргалка
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('checklist')}
+            className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11.5px] font-bold cursor-pointer ${
+              tab === 'checklist' ? 'bg-blue-600 text-white' : 'text-slate-400'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Чек-лист
           </button>
         </div>
 
@@ -201,6 +232,71 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
                 <li><strong>RSI (14):</strong> выше 70 — зона перекупленности, ниже 30 — перепроданности.</li>
                 <li><strong>Уровни и алерты 🔔:</strong> ставьте горизонтальные уровни и получайте звуковой сигнал при касании цены.</li>
               </ul>
+            </div>
+          </div>
+        )}
+        {tab === 'checklist' && (
+          <div className="space-y-2.5">
+            <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-3">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
+                <span>Дисциплина новичка</span>
+                <span className="tabular-nums text-emerald-400">
+                  {done.length}/{CHECKLIST_ITEMS.length}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 transition-all"
+                  style={{ width: `${(done.length / CHECKLIST_ITEMS.length) * 100}%` }}
+                />
+              </div>
+              <p className="mt-2 text-[10.5px] text-slate-500 leading-relaxed">
+                Отмечайте пункты по мере прохождения. Прогресс хранится только на устройстве.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              {CHECKLIST_ITEMS.map((item) => {
+                const checked = done.includes(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      const next = checked ? done.filter((id) => id !== item.id) : [...done, item.id];
+                      setDone(next);
+                      try {
+                        localStorage.setItem(CHECKLIST_KEY, JSON.stringify(next));
+                      } catch {
+                        /* приватный режим — прогресс просто не сохранится */
+                      }
+                    }}
+                    className={`w-full text-left flex items-start gap-2 rounded-xl border p-2.5 cursor-pointer transition ${
+                      checked
+                        ? 'bg-emerald-950/30 border-emerald-800/60'
+                        : 'bg-[#131C31] border-slate-800'
+                    }`}
+                  >
+                    {checked ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <Circle className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                    )}
+                    <span className="min-w-0">
+                      <span
+                        className={`block text-[11.5px] font-bold ${
+                          checked ? 'text-emerald-200 line-through decoration-emerald-600/60' : 'text-slate-200'
+                        }`}
+                      >
+                        {item.title}
+                      </span>
+                      <span className="block text-[10.5px] text-slate-400 leading-relaxed mt-0.5">
+                        {item.hint}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

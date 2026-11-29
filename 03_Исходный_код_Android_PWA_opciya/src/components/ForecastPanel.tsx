@@ -94,11 +94,14 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
   const insufficientBalance = numericStake > balance;
   const invalidStake = numericStake < 10;
 
+  const riskLimitHit = dailyRiskLimit !== null && todayNetPoints <= -dailyRiskLimit;
+
   const canSubmit =
     !disabledReason &&
     !submitting &&
     !insufficientBalance &&
     !invalidStake &&
+    !riskLimitHit &&
     (direction !== 'CORRIDOR' || (Boolean(corridorQuote?.available) && corridorRemainingMs > 0));
 
   const applyPct = (pct: number) => {
@@ -107,8 +110,6 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
   };
 
   const durationLabel = DURATION_OPTIONS.find((d) => d.sec === durationSec)?.label || `${durationSec}с`;
-
-  const riskLimitHit = dailyRiskLimit !== null && todayNetPoints <= -dailyRiskLimit;
 
   const handlePrimaryClick = () => {
     if (!canSubmit) return;
@@ -126,7 +127,8 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
           <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div>
             <strong className="text-amber-100">Достигнут учебный дневной стоп-лимит (−{dailyRiskLimit?.toLocaleString('ru-RU')} б.)</strong>.
-            Итог за сегодня: {todayNetPoints.toLocaleString('ru-RU')} б. Рекомендуется сделать перерыв (лимит можно изменить в Кабинете).
+            Итог за сегодня: {todayNetPoints.toLocaleString('ru-RU')} б. Новые прогнозы заблокированы до конца дня (UTC).
+            Лимит можно изменить или отключить в Кабинете — но это уже решение вне дисциплины.
           </div>
         </div>
       )}
@@ -400,6 +402,8 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
             <Loader2 className="w-4 h-4 animate-spin" />
             Фиксация на сервере…
           </>
+        ) : riskLimitHit ? (
+          'Дневной стоп-лимит · до завтра'
         ) : disabledReason ? (
           disabledReason
         ) : corridorExpired ? (
