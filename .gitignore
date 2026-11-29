@@ -19,3 +19,9 @@ server/data/
 # Покрытие тестов и кэш Vitest
 coverage/
 **/.vitest/
+
+# Деплой: секреты и сертификаты не попадают в git
+03_Исходный_код_Android_PWA_opciya/deploy/.env
+03_Исходный_код_Android_PWA_opciya/deploy/certs/
+*.pem
+*.key

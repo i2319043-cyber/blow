@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   corridorSlippageTolerance,
+  isSettlementLate,
   netDeltaFor,
   payoutForRefund,
   payoutForWin,
@@ -73,6 +74,27 @@ describe('max_settlement_delay (ТЗ п.2.2) и Quote Lock (ТЗ п.2.4)', () =>
   it('допуск проскальзывания = 0.1·(U−L)/2', () => {
     expect(corridorSlippageTolerance(1.084, 1.086)).toBeCloseTo(0.0001, 12);
     expect(corridorSlippageTolerance(100, 101)).toBeCloseTo(0.05, 12);
+  });
+});
+
+describe('опоздание расчёта (простой узла)', () => {
+  const expiresAt = 1_000_000;
+
+  it('тик через 1 с после экспирации — штатный расчёт, не опоздание', () => {
+    expect(isSettlementLate(expiresAt + 1_000, expiresAt, 30)).toBe(false);
+    expect(isSettlementLate(expiresAt + 3_000, expiresAt, 30)).toBe(false); // ровно предел
+  });
+
+  it('тик позже max_settlement_delay — опоздание (прогноз вернёт баллы)', () => {
+    expect(isSettlementLate(expiresAt + 3_001, expiresAt, 30)).toBe(true);
+    expect(isSettlementLate(expiresAt + 5_000, expiresAt, 900)).toBe(false);
+    expect(isSettlementLate(expiresAt + 5_001, expiresAt, 900)).toBe(true);
+  });
+
+  it('сон сервера на минуту и больше — всегда опоздание для любого срока', () => {
+    for (const duration of [30, 60, 300, 900, 3_600, 21_600]) {
+      expect(isSettlementLate(expiresAt + 60_000, expiresAt, duration)).toBe(true);
+    }
   });
 });
 

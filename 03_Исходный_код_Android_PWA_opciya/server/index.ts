@@ -21,7 +21,7 @@ import {
   nextMarketOpenMs,
 } from './marketHours.js';
 import { corridorEngine } from './corridorEngine.js';
-import { resolveOutcome, settlementMaxDelayMs } from './settlement.js';
+import { isSettlementLate, resolveOutcome, settlementMaxDelayMs } from './settlement.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
 import { rateLimit, rateLimitStats } from './rateLimit.js';
@@ -70,12 +70,45 @@ app.use(cors());
 app.use(express.json({ limit: '8mb' }));
 
 // Лимиты частоты запросов: вход защищаем от подбора, действия — от флуда.
-const limitAuth = rateLimit({ name: 'auth', limit: 10, windowMs: 5 * 60_000 });
-const limitManagerAuth = rateLimit({ name: 'manager-auth', limit: 5, windowMs: 5 * 60_000 });
-const limitForecast = rateLimit({ name: 'forecast', limit: 60, windowMs: 60_000 });
-const limitQuote = rateLimit({ name: 'corridor', limit: 180, windowMs: 60_000 });
-const limitChat = rateLimit({ name: 'chat', limit: 40, windowMs: 60_000 });
-const limitExport = rateLimit({ name: 'export', limit: 10, windowMs: 60_000 });
+// Ключ лимитера — IP, а за операторским NAT (CGNAT) один IP делят сотни
+// пользователей. Поэтому пороги переопределяются через env: на проде с 1000
+// пользователей `RATE_LIMIT_AUTH_MAX` нужно поднимать, иначе часть людей будет
+// получать 429 при обычном входе. Окна при этом остаются прежними.
+const envLimit = (name: string, fallback: number): number => {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+};
+
+const limitAuth = rateLimit({
+  name: 'auth',
+  limit: envLimit('RATE_LIMIT_AUTH_MAX', 10),
+  windowMs: 5 * 60_000,
+});
+const limitManagerAuth = rateLimit({
+  name: 'manager-auth',
+  limit: envLimit('RATE_LIMIT_MANAGER_AUTH_MAX', 5),
+  windowMs: 5 * 60_000,
+});
+const limitForecast = rateLimit({
+  name: 'forecast',
+  limit: envLimit('RATE_LIMIT_FORECAST_MAX', 60),
+  windowMs: 60_000,
+});
+const limitQuote = rateLimit({
+  name: 'corridor',
+  limit: envLimit('RATE_LIMIT_CORRIDOR_MAX', 180),
+  windowMs: 60_000,
+});
+const limitChat = rateLimit({
+  name: 'chat',
+  limit: envLimit('RATE_LIMIT_CHAT_MAX', 40),
+  windowMs: 60_000,
+});
+const limitExport = rateLimit({
+  name: 'export',
+  limit: envLimit('RATE_LIMIT_EXPORT_MAX', 10),
+  windowMs: 60_000,
+});
 
 /**
  * Личность пользователя: приоритет у подписанного сессионного токена.
@@ -984,6 +1017,29 @@ function runSettlementPass() {
     // иначе исход может считаться по цене, которая была ДО окончания срока
     if (tick.ts < f.expiresAt) continue;
 
+    // Простой узла (перезапуск/деплой/сон): первый тик пришёл позже допустимой
+    // задержки — это уже не цена экспирации, поэтому возврат баллов, а не исход.
+    if (isSettlementLate(tick.ts, f.expiresAt, f.durationSec)) {
+      const lateMs = tick.ts - f.expiresAt;
+      const voided = store.settleForecast(
+        f.id,
+        'VOIDED',
+        tick.mid,
+        tick.tickId,
+        `Расчёт отложен на ${Math.round(lateMs / 1000)} с (простой сервера) — возврат баллов`,
+      );
+      if (voided) {
+        broadcastToUser(f.userId, {
+          ch: 'forecasts:self',
+          event: 'FORECAST_SETTLED',
+          forecast: voided.forecast,
+          balanceAfter: voided.balanceAfter,
+          lockedStake: store.getLockedStake(f.userId),
+        });
+      }
+      continue;
+    }
+
     const pEnd = tick.mid;
     // Правила ТЗ п.2.2/2.4 живут в server/settlement.ts и покрыты unit-тестами.
     const outcome = resolveOutcome(f.direction, f.p0, pEnd, f.lowerBound, f.upperBound);
@@ -1206,6 +1262,14 @@ async function main() {
       console.log('[opciya-api] остановлено, стор сохранён');
       process.exit(0);
     });
+    // Keep-alive соединения (браузеры, fetch-пулы) держат close() сколько угодно
+    // долго: при деплое это «зависший» перезапуск. Рвём их сразу после отказа
+    // принимать новые — стор к этому моменту уже дописан ниже.
+    try {
+      server.closeAllConnections?.();
+    } catch {
+      // старый Node — дождёмся страховочного таймаута
+    }
     // Страховка: если соединения не закрылись за 5 с — выходим принудительно
     setTimeout(() => {
       store.persistNow();

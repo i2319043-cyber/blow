@@ -12,6 +12,7 @@ import { mkdtempSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export interface QaServer {
   base: string;
@@ -35,13 +36,24 @@ function freePort(): Promise<number> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function startQaServer(): Promise<QaServer> {
+export interface StartOptions {
+  /** Переиспользовать каталог данных (проверка перезапуска: прогноз пережил рестарт). */
+  dataDir?: string;
+}
+
+export async function startQaServer(options: StartOptions = {}): Promise<QaServer> {
   const port = await freePort();
-  const dataDir = mkdtempSync(join(tmpdir(), 'opciya-qa-'));
+  const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'opciya-qa-'));
   let output = '';
 
-  const child: ChildProcess = spawn('npx', ['tsx', 'server/index.ts'], {
+  // Запускаем `node <tsx-cli> server/index.ts` напрямую, без npx/`sh -c`:
+  // у npx SIGTERM не доходит до дочернего tsx, сервер оставался жить после
+  // теста и «досчитывал» прогнозы в общем DATA_DIR (реально поймано на QA-10b).
+  const tsxCli = join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const child: ChildProcess = spawn(process.execPath, [tsxCli, 'server/index.ts'], {
     cwd: process.cwd(),
+    // Своя группа процессов: убиваем всё дерево одним kill(-pid)
+    detached: true,
     env: {
       ...process.env,
       API_PORT: String(port),
@@ -86,10 +98,25 @@ export async function startQaServer(): Promise<QaServer> {
     logs: () => output,
     stop: async () => {
       if (child.exitCode !== null) return;
-      child.kill('SIGTERM');
+      const pid = child.pid;
+      const killTree = (signal: NodeJS.Signals) => {
+        if (!pid) return;
+        try {
+          process.kill(-pid, signal);
+        } catch {
+          try {
+            child.kill(signal);
+          } catch {
+            /* процесс уже завершился */
+          }
+        }
+      };
+      killTree('SIGTERM');
       const stopDeadline = Date.now() + 10_000;
       while (child.exitCode === null && Date.now() < stopDeadline) await sleep(50);
-      if (child.exitCode === null) child.kill('SIGKILL');
+      // Группа могла пережить родителя (tsx завершается раньше дочернего node) —
+      // SIGKILL по группе обязателен, иначе сервер остаётся жить после теста.
+      killTree('SIGKILL');
     },
   };
 }

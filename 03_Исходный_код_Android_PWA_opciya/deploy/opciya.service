@@ -1,0 +1,42 @@
+# systemd-юнит: приложение «Опция» на одном сервере (ADR-001).
+#
+# Установка:
+#   sudo useradd -r -m -d /var/lib/opciya opciya
+#   sudo mkdir -p /opt/opciya && sudo chown opciya:opciya /opt/opciya
+#   # распаковать релиз в /opt/opciya: dist/, server/, src/types.ts, public/,
+#   # node_modules/, package.json (node_modules собирается npm ci --omit=dev)
+#   sudo cp deploy/opciya.env.example /etc/opciya.env && sudo chmod 600 /etc/opciya.env
+#   sudo cp deploy/opciya.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now opciya
+#   systemctl status opciya && journalctl -u opciya -f
+
+[Unit]
+Description=Opciya API + PWA (Express + WS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opciya
+Group=opciya
+WorkingDirectory=/opt/opciya
+EnvironmentFile=/etc/opciya.env
+ExecStart=/opt/opciya/node_modules/.bin/tsx server/index.ts
+
+# Мягкое завершение: shutdown() дописывает стор и рвёт keep-alive,
+# страховочный таймаут внутри сервера — 5 с.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+Restart=always
+RestartSec=3
+
+# Ограничения безопасности
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/opciya
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

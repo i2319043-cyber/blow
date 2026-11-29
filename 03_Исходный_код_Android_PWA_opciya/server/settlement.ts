@@ -51,6 +51,21 @@ export function settlementMaxDelayMs(durationSec: number): number {
 }
 
 /**
+ * «Сервер спал»: первый валидный тик пришёл позже, чем `max_settlement_delay`
+ * после экспирации (перезапуск, деплой, сон машины). Считать исход по цене
+ * пробуждения нельзя — это не та цена, что была в момент экспирации, поэтому
+ * прогноз аннулируется с возвратом. В штатной работе тик приходит за 1–5 с,
+ * так что правило срабатывает только при реальном простое узла.
+ */
+export function isSettlementLate(
+  firstTickTs: number,
+  expiresAt: number,
+  durationSec: number,
+): boolean {
+  return firstTickTs - expiresAt > settlementMaxDelayMs(durationSec);
+}
+
+/**
  * Выплата при верном прогнозе: ставка возвращается плюс прибыль по k
  * (например, k = 0.80 → 1 800 б. на ставку 1 000 б.). Округление до копеек
  * (сотых балла) — чтобы баланс не «плыл» на дробях float.

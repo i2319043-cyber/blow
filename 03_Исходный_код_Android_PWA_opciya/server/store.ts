@@ -35,6 +35,15 @@ const DB_PATH = path.join(DATA_DIR, 'store.sqlite');
  */
 const STORE_BACKEND: 'sqlite' | 'json' = process.env.STORE_BACKEND === 'json' ? 'json' : 'sqlite';
 
+/**
+ * Задержка отложенной записи. Снапшот-бэкенд переписывает все сущности целиком,
+ * поэтому при сотнях пользователей 300 мс — слишком часто; на проде разумно
+ * 1000–2000 мс (данные всё равно фиксируются немедленно на терминальных
+ * операциях — см. persistNow в settleForecast/appendLedger).
+ */
+const SAVE_DEBOUNCE_MS =
+  Number(process.env.STORE_SAVE_DEBOUNCE_MS) > 0 ? Number(process.env.STORE_SAVE_DEBOUNCE_MS) : 300;
+
 interface PersistedData {
   users: UserAccount[];
   sessions: Record<string, UserSession[]>;
@@ -82,6 +91,9 @@ export class AppStore {
   /** Последний успешно записанный (валидный) снимок — источник бэкапа. */
   private lastPayload: string | null = null;
   private lastBackupAt = 0;
+  /** Счётчик изменений и последняя сохранённая версия — чтобы не писать без нужды. */
+  private mutationSeq = 0;
+  private savedSeq = 0;
   /** SQLite-хранилище (null в json-режиме или при недоступности) */
   private sqlite: SqliteStore | null = null;
   private backend: 'sqlite' | 'json' = 'json';
@@ -262,11 +274,12 @@ export class AppStore {
   }
 
   private scheduleSave() {
+    this.mutationSeq += 1;
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
       this.persistNow();
-    }, 300);
+    }, SAVE_DEBOUNCE_MS);
   }
 
   /**
@@ -275,9 +288,13 @@ export class AppStore {
    * падение процесса посреди записи не оставляет «полузаписанный» JSON.
    */
   public persistNow() {
+    // Ничего не менялось с прошлой удачной записи — не трогаем диск.
+    // (savedSeq > 0: на старте нужно записать хотя бы снимок состояния.)
+    if (this.savedSeq > 0 && this.mutationSeq === this.savedSeq) return;
     if (this.backend === 'sqlite' && this.sqlite) {
       try {
         this.sqlite.save(this.data as unknown as Parameters<SqliteStore['save']>[0]);
+        this.savedSeq = this.mutationSeq;
         return;
       } catch (err) {
         console.error('[store] SQLite save error:', err);
@@ -316,6 +333,7 @@ export class AppStore {
 
       fs.renameSync(STORE_TMP_PATH, STORE_PATH);
       this.lastPayload = payload;
+      this.savedSeq = this.mutationSeq;
     } catch (err) {
       console.error('[store] save error:', err);
     }

@@ -1,0 +1,129 @@
+# Развёртывание «Опции» на одном сервере (до 1000 пользователей)
+
+Решение и обоснование — `docs/ADR-001-hosting-1000-users.md` (в каталоге приложения).
+Здесь — практика: что поставить, как обновлять, как не потерять данные.
+
+## Что нужно
+
+| Ресурс | Минимум | Рекомендуется |
+|---|---|---|
+| CPU | 1 vCPU | 2 vCPU |
+| RAM | 1 ГБ | 2–4 ГБ |
+| Диск | 20 ГБ SSD | 40 ГБ SSD |
+| ОС | Debian 12 / Ubuntu 22.04+ | — |
+| Node.js | 22 (нужен `node:sqlite`) | 22 LTS |
+| Домен | — | да, для TLS и установки PWA |
+
+Без домена TLS не выпустить (кроме локальных `local_certs`), а без HTTPS не работает
+установка PWA и service worker. Для пилота подойдёт бесплатный поддомен туннеля.
+
+## Вариант A. Docker Compose (быстрее всего)
+
+```bash
+git clone <repo> /opt/opciya-src && cd /opt/opciya-src
+cp deploy/opciya.env.example deploy/.env
+$EDITOR deploy/.env                      # SESSION_SECRET, MANAGER_DEMO_CODE
+$EDITOR deploy/Caddyfile                 # заменить opciya.example.com на домен
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml ps
+curl -fsS https://ВАШ-ДОМЕН/api/v1/health
+```
+
+Caddy сам получит сертификат. Данные — в томе `opciya-data` (внутри `/data`).
+
+## Вариант B. Без Docker (systemd)
+
+```bash
+sudo useradd -r -m -d /var/lib/opciya opciya
+sudo mkdir -p /opt/opciya && sudo chown opciya:opciya /opt/opciya
+# 1) собрать и уложить релиз
+cd 03_Исходный_код_Android_PWA_opciya
+npm ci && npm run build
+rsync -a --exclude node_modules --exclude server/data ./ /opt/opciya/
+cd /opt/opciya && npm ci --omit=dev
+
+# 2) конфигурация и сервис
+sudo cp /opt/opciya/deploy/opciya.env.example /etc/opciya.env
+sudo $EDITOR /etc/opciya.env && sudo chmod 600 /etc/opciya.env
+sudo cp /opt/opciya/deploy/opciya.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now opciya
+systemctl status opciya
+```
+
+Caddy ставится штатно (`apt install caddy`), конфиг — `deploy/Caddyfile` в `/etc/caddy/Caddyfile`.
+
+## Обновление (2–5 секунд простоя)
+
+```bash
+cd /opt/opciya && git pull && npm ci && npm run build && sudo systemctl restart opciya
+```
+
+Что происходит с прогнозами в окне перезапуска: если первый валидный тик после экспирации приходит
+позже `max_settlement_delay` (3 с для 30 с – 5 мин, 5 с для 15 мин – 6 ч), прогноз **аннулируется
+с возвратом баллов**, а не считается по «цене пробуждения». Это проверено тестом
+`tests/api/restart.test.ts`.
+
+Если пауза недопустима — дренаж: за 6 минут до рестарта перестать принимать новые прогнозы
+(временная блокировка на уровне админки) либо обновляться в часы низкой активности.
+
+## Бэкапы
+
+```bash
+sudo mkdir -p /var/backups/opciya && sudo chown opciya:opciya /var/backups/opciya
+# cron для пользователя opciya:
+30 3 * * * /usr/bin/node /opt/opciya/deploy/backup.mjs /var/lib/opciya/store.sqlite /var/backups/opciya >> /var/log/opciya-backup.log 2>&1
+```
+
+`backup.mjs` делает `VACUUM INTO` (консистентный снимок работающей базы), сжимает gzip и хранит 7 копий.
+Копии обязательно уносить с сервера (S3-совместимое хранилище, `rsync` на второй хост).
+
+Восстановление:
+
+```bash
+sudo systemctl stop opciya
+gunzip -c /var/backups/opciya/store-2026-11-29T03-30-00-000Z.sqlite.gz | sudo tee /var/lib/opciya/store.sqlite > /dev/null
+sudo chown opciya:opciya /var/lib/opciya/store.sqlite
+sudo systemctl start opciya && curl -fsS http://127.0.0.1:3001/api/v1/health
+```
+
+## Раздача APK
+
+`dist` нужен только для PWA. Нативный APK собирается в CI (`.github/workflows/build.yml`) и лежит
+артефактом `opciya-debug-apk`: его можно раздавать файлом или через GitHub Releases — отдельный
+сервер для этого не нужен.
+
+## Мониторинг минимумом
+
+```bash
+# health каждые 5 минут, лог в journald
+*/5 * * * * curl -fsS -m 5 https://ВАШ-ДОМЕН/api/v1/health > /dev/null || systemctl restart opciya
+```
+
+Полезные поля `/api/v1/health`: `storage.backend`, `storage.journalMode`, `auth.activeRefreshTokens`,
+`rateLimit.backend`, `system.feedMode`, `system.lastTickAgeMs`.
+
+## mTLS для админ-приложения (опционально, но рекомендуется)
+
+```bash
+# 1) собственный CA
+openssl req -x509 -newkey rsa:4096 -days 3650 -nodes -keyout manager-ca.key -out manager-ca.crt -subj "/CN=Opciya Manager CA"
+# 2) сертификат устройства руководителя
+openssl req -newkey rsa:4096 -nodes -keyout manager.key -out manager.csr -subj "/CN=manager-1"
+openssl x509 -req -in manager.csr -CA manager-ca.crt -CAkey manager-ca.key -CAcreateserial -days 365 -out manager.crt
+# 3) положить manager-ca.crt в deploy/certs/ и раскомментировать блок @manager в Caddyfile
+```
+
+`manager.key` (PKCS#12 для установки на устройство) — единственная копия; при потере устройства
+сертификат отзывается заменой CA-файла.
+
+## Чек-лист перед запуском пилота
+
+- [ ] `SESSION_SECRET` — 32+ случайных байта, файл с правами 600
+- [ ] `MANAGER_DEMO_CODE` заменён, вход руководителя ограничен
+- [ ] `STORE_SAVE_DEBOUNCE_MS=2000` (для ~1000 пользователей)
+- [ ] `RATE_LIMIT_AUTH_MAX` поднят под CGNAT (60 и выше)
+- [ ] TLS-сертификат выпущен, HSTS включён
+- [ ] Ежедневный бэкап работает и **проверен восстановлением** хотя бы раз
+- [ ] `systemctl restart opciya` не теряет прогнозы (проверить на тестовом аккаунте)
+- [ ] Health-мониторинг с алертом
+- [ ] Решение о переходе на Postgres зафиксировано по порогу из ADR-001 §5

@@ -1,0 +1,77 @@
+# Один узел «Опции»: приложение + Caddy с автоматическим TLS (ADR-001).
+#
+# Подготовка:
+#   cp deploy/opciya.env.example deploy/.env && $EDITOR deploy/.env
+#   # в deploy/Caddyfile заменить opciya.example.com на свой домен
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#   docker compose -f deploy/docker-compose.yml logs -f api
+#
+# ВАЖНО: сервис api публикует порт только на loopback — наружу смотрит Caddy.
+# Запускать из каталога приложения: docker compose -f deploy/docker-compose.yml up -d
+
+name: opciya
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: opciya:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # В контейнере слушаем все интерфейсы, наружу порт всё равно не публикуется
+      API_HOST: 0.0.0.0
+      API_PORT: '3001'
+      DATA_DIR: /data
+      NODE_ENV: production
+      SERVE_STATIC: '1'
+    volumes:
+      - opciya-data:/data
+    ports:
+      - '127.0.0.1:3001:3001'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
+        max-file: '5'
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Где лежат сертификаты клиентов руководителя (mTLS), если включено
+      - ./certs:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
+        max-file: '5'
+
+volumes:
+  opciya-data:
+  caddy-data:
+  caddy-config:
