@@ -594,3 +594,63 @@ for d in 30 60 300; do curl -s -X POST localhost:5173/api/v1/quotes/corridor -H 
 (HTF 5m/15m, честный расчёт по закрытым свечам, Wilson CI и `p_min`, агрегаты вне ленты),
 данные (Stale 2 с, Spike Filter, торговые часы и ролловер, реестр провайдеров, расчёт строго по первому тику
 с `t ≥ t_exp`, задержки расчёта по ТЗ) — закрыты.
+
+---
+
+## 16. Изменения v3.8 — Этап 4 (часть 2): схемы запросов, security-заголовки, серверная очистка фото
+
+### 16.1 Строгая валидация входных данных (`server/schemas.ts`, zod)
+- Все POST/PATCH-маршруты проходят через `validateBody(schema)`: неизвестные поля отбрасываются,
+  неверные типы и длины дают `400 INVALID_PAYLOAD` с перечнем проблем (`path` + сообщение), а не 500.
+- Схемы: вход в сессию, вход руководителя, коридор, создание прогноза, сообщение чата (включая вложение),
+  отметка прочитанного, блокировка/разблокировка (причина минимум 3 символа), ответ руководителя в чате,
+  режим фида, сброс баланса.
+- `POST /api/v1/system/mode` теперь принимает и `feedMode`, и исторический синоним `mode`
+  (в инструкциях README встречались оба варианта — раньше `mode` молча игнорировался).
+
+### 16.2 Security-заголовки (`server/images.ts`, `securityHeaders`)
+- `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`,
+  `Permissions-Policy` (камера/микрофон/геолокация запрещены), `Cross-Origin-Opener-Policy`, отключён `x-powered-by`.
+- В production дополнительно `Content-Security-Policy` (`default-src 'self'`, `connect-src 'self' ws: wss:`,
+  `img-src 'self' data: blob:`) и `Strict-Transport-Security`. В dev CSP не включается — Vite использует HMR и eval.
+
+### 16.3 Серверная проверка и очистка изображений (`server/images.ts`)
+- `sanitizeImage()`: проверка **magic bytes** (JPEG/PNG/WebP), соответствия заявленному MIME, размера ≤ 5 МБ —
+  подмена файла (например, BMP под видом PNG) отсекается с `ATTACHMENT_NOT_IMAGE` / `ATTACHMENT_MIME_MISMATCH`.
+- Метаданные вырезаются на сервере, без нативных зависимостей:
+  JPEG — APP1 (EXIF/XMP), APP13 (IPTC), COM (APP0/JFIF и APP2/ICC сохраняются);
+  PNG — `tEXt`, `zTXt`, `iTXt`, `eXIf`, `tIME`, `oFFs`, `pCAL`, `sPLT`;
+  WebP — чанки `EXIF` и `XMP` с пересчётом размера RIFF.
+- Флаг `exifStripped` больше не принимается от клиента: сервер выставляет его сам после очистки,
+  а размер вложения берётся из фактических байт. В лог пишется, что именно вырезано.
+
+### Как проверить
+
+```bash
+cd 03_Исходный_код_Android_PWA_opciya && npm run typecheck && npm run build && npm run dev
+
+# 1) Схемы: строка вместо числа, причина блокировки из одного символа
+curl -s -X POST localhost:5173/api/v1/forecasts -H 'Content-Type: application/json' \
+  -d '{"clientRequestId":"schema-test","symbol":"EUR/USD","direction":"HIGHER","durationSec":300,"stake":"много"}'
+# → 400 INVALID_PAYLOAD, issues[0].path = "stake"
+
+# 2) Очистка фото: PNG с tEXt/eXIf приходит меньше и без метаданных
+#    (см. тест-скрипт из коммита: SANITIZED 118 → 68 байт, tEXt/eXIf отсутствуют)
+
+# 3) Security-заголовки
+curl -sI localhost:5173/api/v1/health | grep -iE 'x-content-type|x-frame|permissions-policy'
+NODE_ENV=production npm start   # + Content-Security-Policy и HSTS
+```
+
+**Проверено на стенде:** `tsc` — 0 ошибок, `vite build` — успешно.
+- Вложение PNG: 118 → 68 байт, `tEXt` и `eXIf` вырезаны, `exifStripped: true` выставлен сервером
+  (клиент присылал `false`), в логе `[chat] вложение очищено: убрано tEXt, eXIf`.
+- BMP под видом PNG → `ATTACHMENT_NOT_IMAGE`; PNG, заявленный как JPEG → `ATTACHMENT_MIME_MISMATCH`;
+  битый data URL → `INVALID_ATTACHMENT`.
+- WebP: чанки `EXIF` и `XMP` удалены, размер RIFF пересчитан корректно.
+- `stake: "много"` → `400 INVALID_PAYLOAD` с `path: "stake"`; блокировка с причиной `"x"` → `path: "reason"`.
+- Заголовки: базовые на всех ответах, в production — CSP и HSTS (проверено на отдельном prod-инстансе).
+
+**Осталось из Этапа 4:** миграция `store.json` → SQLite WAL (слой репозиториев, append-only триггеры,
+совместимость схемы с PostgreSQL 16) и полноценный JWT с refresh-ротацией вместо текущих подписанных
+сессионных токенов.

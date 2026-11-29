@@ -1,0 +1,100 @@
+/**
+ * Схемы запросов (zod) — Этап 4, строгая валидация входных данных.
+ *
+ * Все POST/PATCH-маршруты принимают только известные поля известных типов.
+ * Неизвестные поля отбрасываются, неверные типы/длины → 400 с перечнем
+ * проблем, а не 500 и не «тихая» запись мусора в стор.
+ */
+import { z } from 'zod';
+import type express from 'express';
+
+const symbol = z.string().trim().min(3).max(16);
+const clientId = z.string().trim().min(6).max(80);
+
+export const authSessionSchema = z.object({
+  displayName: z.string().trim().max(80).optional(),
+  contact: z.string().trim().max(120).optional(),
+  consent152Fz: z.boolean().optional(),
+  acceptEduMode: z.boolean().optional(),
+});
+
+export const managerSessionSchema = z.object({
+  managerCode: z.string().min(1).max(128),
+});
+
+export const corridorQuoteSchema = z.object({
+  symbol,
+  durationSec: z.number().int().positive().max(24 * 3600),
+});
+
+export const createForecastSchema = z.object({
+  clientRequestId: clientId,
+  symbol,
+  direction: z.enum(['HIGHER', 'LOWER', 'CORRIDOR']),
+  durationSec: z.number().int().positive().max(24 * 3600),
+  stake: z.number().finite().min(0.01).max(1_000_000),
+  quoteId: z.string().trim().max(64).optional(),
+});
+
+export const chatAttachmentSchema = z.object({
+  id: z.string().trim().max(64).optional(),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  sizeBytes: z.number().int().nonnegative().max(50 * 1024 * 1024).optional(),
+  dataUrl: z.string().min(32).max(12 * 1024 * 1024),
+  exifStripped: z.boolean().optional(),
+});
+
+export const chatMessageSchema = z
+  .object({
+    bodyText: z.string().max(2000).optional(),
+    clientMsgId: z.string().trim().max(80).optional(),
+    attachment: chatAttachmentSchema.nullish(),
+  })
+  .refine((v) => Boolean(v.bodyText?.trim()) || Boolean(v.attachment), {
+    message: 'Нужен текст сообщения или вложение',
+    path: ['bodyText'],
+  });
+
+export const chatReadSchema = z.object({
+  threadUserId: z.string().trim().max(80).optional(),
+});
+
+export const managerStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'BLOCKED']),
+  reason: z.string().trim().min(3, 'Причина обязательна (минимум 3 символа)').max(500),
+});
+
+export const managerChatReplySchema = z.object({
+  bodyText: z.string().trim().min(1).max(2000),
+});
+
+export const systemModeSchema = z.object({
+  feedMode: z.enum(['LIVE_FREE', 'DEMO_SIM']).optional(),
+  mode: z.enum(['LIVE_FREE', 'DEMO_SIM']).optional(),
+  forceStale: z.boolean().optional(),
+  forceClosed: z.boolean().optional(),
+});
+
+export const resetBalanceSchema = z.object({
+  confirm: z.boolean().optional(),
+});
+
+/** Middleware: валидирует тело и подменяет его очищенным значением. */
+export function validateBody<T extends z.ZodTypeAny>(schema: T): express.RequestHandler {
+  return (req, res, next) => {
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'INVALID_PAYLOAD',
+        message: 'Некорректные данные запроса.',
+        issues: parsed.error.issues.slice(0, 8).map((issue) => ({
+          path: issue.path.join('.') || '(body)',
+          message: issue.message,
+        })),
+      });
+      return;
+    }
+    req.body = parsed.data as Record<string, unknown>;
+    next();
+  };
+}

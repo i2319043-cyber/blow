@@ -24,6 +24,20 @@ import { corridorEngine } from './corridorEngine.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
 import { rateLimit } from './rateLimit.js';
+import { sanitizeImage, securityHeaders } from './images.js';
+import {
+  authSessionSchema,
+  chatMessageSchema,
+  chatReadSchema,
+  corridorQuoteSchema,
+  createForecastSchema,
+  managerChatReplySchema,
+  managerSessionSchema,
+  managerStatusSchema,
+  resetBalanceSchema,
+  systemModeSchema,
+  validateBody,
+} from './schemas.js';
 import {
   configureSessionSecret,
   issueSessionToken,
@@ -35,8 +49,12 @@ import {
 const PORT = Number(process.env.API_PORT || 3001);
 const ALLOWED_DURATIONS = new Set(DURATION_OPTIONS.map((d) => d.sec));
 
+const PRODUCTION_MODE = process.env.NODE_ENV === 'production' || process.env.SERVE_STATIC === '1';
+
 const app = express();
 app.set('trust proxy', true);
+app.set('x-powered-by', false);
+app.use(securityHeaders(PRODUCTION_MODE));
 app.use(cors());
 app.use(express.json({ limit: '8mb' }));
 
@@ -131,7 +149,7 @@ app.get('/api/v1/health', (_req, res) => {
   res.json({ ok: true, app: 'Опция', stage: 1, mode: 'educational_virtual_points', system: getSystemStatus() });
 });
 
-app.post('/api/v1/auth/session', limitAuth, (req, res) => {
+app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (req, res) => {
   const { displayName, contact, consent152Fz, acceptEduMode } = req.body as {
     displayName?: string;
     contact?: string;
@@ -169,7 +187,7 @@ app.post('/api/v1/auth/session', limitAuth, (req, res) => {
  * Важно: токен даёт только доступ к /api/v1/manager/* и не позволяет менять
  * котировки, исходы, границы коридора или историю — таких эндпоинтов нет.
  */
-app.post('/api/v1/auth/manager-session', limitManagerAuth, (req, res) => {
+app.post('/api/v1/auth/manager-session', limitManagerAuth, validateBody(managerSessionSchema), (req, res) => {
   const { managerCode } = req.body as { managerCode?: string };
   const expected = process.env.MANAGER_DEMO_CODE || 'DEMO-MANAGER';
   if (typeof managerCode !== 'string' || !safeEqual(managerCode, expected)) {
@@ -211,7 +229,7 @@ app.get('/api/v1/market/:symbol/candles', (req, res) => {
   res.json({ symbol, tf, candles, tick: marketData.getLatestTick(symbol) || null });
 });
 
-app.post('/api/v1/quotes/corridor', limitQuote, (req, res) => {
+app.post('/api/v1/quotes/corridor', limitQuote, validateBody(corridorQuoteSchema), (req, res) => {
   const { symbol, durationSec } = req.body as { symbol?: string; durationSec?: number };
   if (!symbol || !durationSec || !ALLOWED_DURATIONS.has(durationSec)) {
     res.status(400).json({ error: 'INVALID_PARAMS', message: 'Некорректный инструмент или срок.' });
@@ -234,7 +252,7 @@ app.post('/api/v1/quotes/corridor', limitQuote, (req, res) => {
   res.json({ quote });
 });
 
-app.post('/api/v1/forecasts', limitForecast, (req, res) => {
+app.post('/api/v1/forecasts', limitForecast, validateBody(createForecastSchema), (req, res) => {
   const userId = resolveUserId(req);
   const user = store.getUser(userId);
   if (!user) {
@@ -594,7 +612,7 @@ app.get('/api/v1/chat/messages', (req, res) => {
   res.json({ messages: store.getChatMessages(userId) });
 });
 
-app.post('/api/v1/chat/messages', limitChat, (req, res) => {
+app.post('/api/v1/chat/messages', limitChat, validateBody(chatMessageSchema), (req, res) => {
   const userId = resolveUserId(req);
   const user = store.getUser(userId);
   if (!user) {
@@ -610,11 +628,26 @@ app.post('/api/v1/chat/messages', limitChat, (req, res) => {
     res.status(400).json({ error: 'EMPTY_MESSAGE' });
     return;
   }
+  // Вложение проверяет и очищает сервер: magic bytes + вырезание EXIF/XMP/IPTC.
+  // Флаг exifStripped больше не принимается от клиента — он выставляется здесь.
+  let safeAttachment: ChatAttachment | null = null;
   if (attachment) {
-    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!allowed.includes(attachment.mimeType) || attachment.sizeBytes > 5 * 1024 * 1024) {
-      res.status(400).json({ error: 'INVALID_ATTACHMENT', message: 'Допустимы только JPG/PNG/WebP до 5 МБ.' });
+    const clean = sanitizeImage(attachment.dataUrl, attachment.mimeType, attachment.sizeBytes);
+    if (!clean.ok) {
+      res.status(400).json({ error: clean.code, message: clean.message });
       return;
+    }
+    safeAttachment = {
+      id: attachment.id && attachment.id.trim() ? attachment.id.trim().slice(0, 64) : `att-${uuidv4()}`,
+      mimeType: clean.mimeType,
+      sizeBytes: clean.sizeBytes,
+      dataUrl: clean.dataUrl,
+      exifStripped: true,
+    };
+    if (clean.removedTags.length > 0) {
+      console.log(
+        `[chat] вложение очищено: убрано ${clean.removedTags.join(', ')} (${clean.removedBytes} байт)`,
+      );
     }
   }
 
@@ -625,13 +658,13 @@ app.post('/api/v1/chat/messages', limitChat, (req, res) => {
     user.displayName,
     bodyText || '',
     clientMsgId || uuidv4(),
-    attachment || null,
+    safeAttachment,
   );
   broadcastToUser(userId, { ch: 'chat:thread', event: 'MESSAGE_NEW', message: msg });
   res.status(201).json({ message: msg });
 });
 
-app.post('/api/v1/chat/read', (req, res) => {
+app.post('/api/v1/chat/read', validateBody(chatReadSchema), (req, res) => {
   const userId = resolveUserId(req);
   const updated = store.markChatRead(userId, 'USER');
   if (updated > 0) {
@@ -641,14 +674,17 @@ app.post('/api/v1/chat/read', (req, res) => {
 });
 
 // Feed mode & QA state testing controls (for Stage 1 prototype verification)
-app.post('/api/v1/system/mode', (req, res) => {
-  const { feedMode, forceStale, forceClosed } = req.body as {
+app.post('/api/v1/system/mode', validateBody(systemModeSchema), (req, res) => {
+  const { feedMode, mode, forceStale, forceClosed } = req.body as {
     feedMode?: FeedMode;
+    mode?: FeedMode;
     forceStale?: boolean;
     forceClosed?: boolean;
   };
-  if (feedMode === 'LIVE_FREE' || feedMode === 'DEMO_SIM') {
-    marketData.setFeedMode(feedMode);
+  // `mode` — исторический синоним `feedMode` (используется в инструкциях README)
+  const nextMode = feedMode ?? mode;
+  if (nextMode === 'LIVE_FREE' || nextMode === 'DEMO_SIM') {
+    marketData.setFeedMode(nextMode);
   }
   if (typeof forceStale === 'boolean' || typeof forceClosed === 'boolean') {
     marketData.setQaOverrides({ forceStale, forceClosed });
@@ -746,7 +782,7 @@ app.get('/api/v1/manager/users/:id/ledger', requireManagerAuth, (req, res) => {
   res.json({ ledger: store.getLedger(String(req.params.id)) });
 });
 
-app.patch('/api/v1/manager/users/:id/status', requireManagerAuth, (req, res) => {
+app.patch('/api/v1/manager/users/:id/status', requireManagerAuth, validateBody(managerStatusSchema), (req, res) => {
   const targetId = String(req.params.id);
   const { status, reason } = req.body as { status?: 'ACTIVE' | 'BLOCKED'; reason?: string };
   if (!status || !['ACTIVE', 'BLOCKED'].includes(status)) {
@@ -766,7 +802,7 @@ app.patch('/api/v1/manager/users/:id/status', requireManagerAuth, (req, res) => 
   res.json({ user: updated });
 });
 
-app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, (req, res) => {
+app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, validateBody(managerChatReplySchema), (req, res) => {
   const targetUserId = String(req.params.userId);
   const { bodyText } = req.body as { bodyText?: string };
   if (!bodyText || !bodyText.trim()) {
