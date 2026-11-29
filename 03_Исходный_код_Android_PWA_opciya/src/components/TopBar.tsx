@@ -428,6 +428,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                         <div className="text-[11px] text-slate-400 truncate">{inst.label}</div>
                         <div className="text-[9.5px] text-slate-500">
                           {inst.sourceLabel}
+                          {inst.refreshCadence === 'DAILY'
+                            ? ' · дневной референс'
+                            : inst.refreshCadence === 'POLL_20S'
+                              ? ' · опрос 20 с'
+                              : ''}
                           {spreadPips !== null ? ` · спред ${spreadPips} п.` : ''}
                         </div>
                       </div>

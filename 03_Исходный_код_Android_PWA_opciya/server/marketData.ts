@@ -8,6 +8,7 @@ import {
   InstrumentFeedStatus,
   MarketTick,
 } from '../src/types.js';
+import { getMarketSession, isMarketOpen } from './marketHours.js';
 
 /**
  * Контроль «свежести» живого фида.
@@ -20,6 +21,11 @@ export const TICK_STALE_AFTER_MS = 8_000;
 export const AUTO_FALLBACK_AFTER_MS = 20_000;
 /** Для инструментов без потока (ECB/GoldAPI, опрос раз в 20 с) порог задержки выше */
 export const TICK_REST_STALE_AFTER_MS = 55_000;
+/**
+ * Spike Filter: одиночный выброс цены больше SPIKE_SIGMA сигм 1-секундной
+ * волатильности не публикуется, пока его не подтвердит следующий тик.
+ */
+export const SPIKE_SIGMA = 10;
 
 export const INSTRUMENTS: InstrumentConfig[] = [
   {
@@ -59,6 +65,7 @@ export const INSTRUMENTS: InstrumentConfig[] = [
     label: 'Доллар США / Иена',
     assetClass: 'FX',
     sourceLabel: 'ECB Frankfurter · Free',
+    refreshCadence: 'DAILY',
     decimals: 3,
     tickSize: 0.001,
     pipSize: 0.01,
@@ -153,6 +160,7 @@ export const INSTRUMENTS: InstrumentConfig[] = [
     label: 'Серебро (Spot)',
     assetClass: 'METAL',
     sourceLabel: 'GoldAPI Public · Free',
+    refreshCadence: 'POLL_20S',
     decimals: 3,
     tickSize: 0.001,
     pipSize: 0.01,
@@ -205,6 +213,10 @@ export class MarketDataHub extends EventEmitter {
   public autoFallback = false;
   /** Время последнего «живого» (не демо) тика — база для авто-фолбэка */
   private lastLiveTickAt = 0;
+  /** Сколько аномальных выбросов отброшено (телеметрия честности фида) */
+  public spikesFiltered = 0;
+  /** «Подозрительные» тики, ожидающие подтверждения следующим тиком */
+  private spikeGuard = new Map<string, { mid: number; ts: number }>();
 
   private tickSeq = 100000;
   private latestTicks = new Map<string, MarketTick>();
@@ -585,8 +597,27 @@ export class MarketDataHub extends EventEmitter {
       for (const inst of INSTRUMENTS) {
         const last = this.latestTicks.get(inst.symbol);
         if (!last) continue;
+
+        // Торговые часы: вне сессии инструмент честно закрыт
+        const session = getMarketSession(inst.assetClass, now);
+        if (session !== 'OPEN') {
+          if (last.status !== 'CLOSED') {
+            const closed: MarketTick = { ...last, status: 'CLOSED' };
+            this.latestTicks.set(inst.symbol, closed);
+            this.emit('tick', closed);
+          }
+          continue;
+        }
+
         const staleAfter = inst.krakenSymbol ? TICK_STALE_AFTER_MS : TICK_REST_STALE_AFTER_MS;
-        if (last.status === 'ONLINE' && now - last.ts > staleAfter) {
+        if (last.status !== 'ONLINE' && last.status !== 'CLOSED') {
+          // сессия открылась — вернём ONLINE, если данные не старые
+          if (now - last.ts <= staleAfter) {
+            const back: MarketTick = { ...last, status: 'ONLINE' };
+            this.latestTicks.set(inst.symbol, back);
+            this.emit('tick', back);
+          }
+        } else if (last.status === 'ONLINE' && now - last.ts > staleAfter) {
           const updated: MarketTick = { ...last, status: 'STALE' };
           this.latestTicks.set(inst.symbol, updated);
           this.emit('tick', updated);
@@ -627,17 +658,47 @@ export class MarketDataHub extends EventEmitter {
     const now = Date.now();
     const mid = roundTo((bid + ask) / 2, inst.decimals);
     const spread = roundTo(Math.max(0, ask - bid), inst.decimals);
+
+    // --- Spike Filter (только живой фид) ---
+    // Одиночный выброс больше SPIKE_SIGMA сигм 1с-волатильности не публикуем,
+    // пока следующий тик не подтвердит, что цена действительно там.
+    if (emitEvent && this.feedMode === 'LIVE_FREE' && !this.forceStale && !this.forceClosed) {
+      const prev = this.latestTicks.get(inst.symbol);
+      if (prev) {
+        const sigma1s = inst.baseVol1m / Math.sqrt(60);
+        const threshold = Math.max(SPIKE_SIGMA * sigma1s, inst.tickSize * 25);
+        const jump = Math.abs(mid - prev.mid);
+        if (jump > threshold) {
+          const pending = this.spikeGuard.get(inst.symbol);
+          const confirmed = pending != null && Math.abs(mid - pending.mid) < threshold;
+          if (!confirmed) {
+            this.spikeGuard.set(inst.symbol, { mid, ts: now });
+            this.spikesFiltered += 1;
+            console.warn(
+              `[market] Spike filter: ${inst.symbol} ${prev.mid} → ${mid} (порог ${threshold.toFixed(5)}) — тик отброшен до подтверждения`,
+            );
+            return;
+          }
+          this.spikeGuard.delete(inst.symbol);
+        } else {
+          this.spikeGuard.delete(inst.symbol);
+        }
+      }
+    }
+
     const refOpen = this.openPrice24h.get(inst.symbol) || mid;
     const changePct24h =
       typeof explicitChangePct === 'number'
         ? Math.round(explicitChangePct * 100) / 100
         : Math.round(((mid - refOpen) / refOpen) * 10000) / 100;
 
-    const status: InstrumentFeedStatus = this.forceClosed
-      ? 'CLOSED'
-      : this.forceStale
-        ? 'STALE'
-        : 'ONLINE';
+    const sessionClosed = this.feedMode === 'LIVE_FREE' && !isMarketOpen(inst.assetClass, now);
+    const status: InstrumentFeedStatus =
+      this.forceClosed || sessionClosed
+        ? 'CLOSED'
+        : this.forceStale
+          ? 'STALE'
+          : 'ONLINE';
 
     const tick: MarketTick = {
       tickId: ++this.tickSeq,

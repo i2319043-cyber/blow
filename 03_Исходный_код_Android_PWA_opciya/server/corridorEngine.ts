@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { CorridorQuote } from '../src/types.js';
 import { marketData } from './marketData.js';
 
-const ALGO_VERSION = 'corridor-ewma-v1.0';
+const ALGO_VERSION = 'corridor-ewma-v1.1';
 const LAMBDA_60M = Math.pow(2, -1 / 60); // ≈ 0.988514
 const HALF_LIFE_H = 120; // minutes
 
@@ -36,6 +36,40 @@ function ceilTick(val: number, tick: number, decimals: number): number {
   const v = Math.ceil(val / tick) * tick;
   const f = Math.pow(10, decimals);
   return Math.round(v * f) / f;
+}
+
+/**
+ * Короткий контур волатильности (15-секундные бары) для сроков 30 с и 1 мин.
+ * Минутный EWMA на таких горизонтах инерционен, поэтому для коротких сроков
+ * берём сигму 15-секундных лог-доходностей и масштабируем на горизонт.
+ */
+function shortHorizonSigma(
+  bars15s: { time: number; close: number; closed: boolean }[],
+  durationSec: number,
+  baseVol1m: number,
+): number | null {
+  const tail = bars15s.filter((b) => b.closed).slice(-60); // последние ~15 минут
+  if (tail.length < 20) return null;
+
+  const returns: number[] = [];
+  for (let i = 1; i < tail.length; i++) {
+    const prev = tail[i - 1];
+    const curr = tail[i];
+    if (curr.time - prev.time !== 15) continue;
+    if (prev.close <= 0 || curr.close <= 0) continue;
+    returns.push(Math.log(curr.close / prev.close));
+  }
+  if (returns.length < 12) return null;
+
+  const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+  let varSum = 0;
+  for (const r of returns) varSum += (r - mean) * (r - mean);
+  const sigma15 = Math.sqrt(varSum / (returns.length - 1));
+
+  const sigmaT = sigma15 * Math.sqrt(durationSec / 15);
+  // Микроструктурный пол — как и для минутного контура
+  const floor = baseVol1m * 0.45 * Math.sqrt(durationSec / 60);
+  return Math.max(sigmaT, floor);
 }
 
 export class CorridorEngine {
@@ -147,7 +181,20 @@ export class CorridorEngine {
       const s = diurnalSeasonality(now + (wholeMins + 1) * 60_000);
       seasonalSum += fracMin * s * s;
     }
-    const sigmaT = Math.sqrt(blendedVar * Math.max(seasonalSum, 0.1));
+    let sigmaT = Math.sqrt(blendedVar * Math.max(seasonalSum, 0.1));
+
+    // Для сроков до 1 минуты учитываем короткий 15-секундный контур:
+    // он ловит всплеск микроструктуры быстрее минутного EWMA. Берём максимум,
+    // чтобы коридор никогда не становился уже, чем по минутной оценке
+    // (нечестно узкий коридор занижал бы шансы пользователя).
+    if (durationSec <= 60) {
+      const shortSigma = shortHorizonSigma(
+        marketData.getCandles(symbol, '15s'),
+        durationSec,
+        inst.baseVol1m,
+      );
+      if (shortSigma !== null && shortSigma > sigmaT) sigmaT = shortSigma;
+    }
 
     // Step 5: Empirical quantile calibrated for heavy tails (slightly tighter than Gaussian 0.6745 on short T)
     const qVal = durationSec <= 60 ? 0.69 : durationSec <= 900 ? 0.6745 : 0.665;

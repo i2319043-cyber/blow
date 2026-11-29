@@ -438,20 +438,37 @@ export class SignalEngine extends EventEmitter {
   }
 
   public computeStatsFor(strategyCode: string, symbol: string, durationSec: number): SignalStats {
-    const all = store.getSignals().filter(
+    const windowSignals = store.getSignals().filter(
       (s) =>
         s.strategyCode === strategyCode &&
         s.strategyVersion === STRATEGY_VERSION &&
         s.outcome !== 'PENDING' &&
         s.outcome !== 'VOIDED',
     );
-    // Honest strategy-level stats (or symbol-specific if symbol sample >= 50)
-    const symFiltered = all.filter((s) => s.symbol === symbol && s.durationSec === durationSec);
-    const pool = symFiltered.length >= MIN_SAMPLE_FOR_STATS ? symFiltered : all;
+    const count = (list: MarketSignal[], outcome: MarketSignal['outcome']) =>
+      list.filter((s) => s.outcome === outcome).length;
 
-    const wins = pool.filter((s) => s.outcome === 'WON').length;
-    const losses = pool.filter((s) => s.outcome === 'LOST').length;
-    const refunds = pool.filter((s) => s.outcome === 'REFUNDED').length;
+    // Срез по паре: окно ленты + агрегаты по вытесненным записям
+    const symWindow = windowSignals.filter(
+      (s) => s.symbol === symbol && s.durationSec === durationSec,
+    );
+    const evSym = store.getEvictedForSymbol(strategyCode, symbol, durationSec);
+    const symWins = evSym.wins + count(symWindow, 'WON');
+    const symLosses = evSym.losses + count(symWindow, 'LOST');
+    const symRefunds = evSym.refunds + count(symWindow, 'REFUNDED');
+
+    // Стратегический срез (все пары): окно + агрегаты
+    const evAll = store.getEvictedForStrategy(strategyCode);
+    const allWins = evAll.wins + count(windowSignals, 'WON');
+    const allLosses = evAll.losses + count(windowSignals, 'LOST');
+    const allRefunds = evAll.refunds + count(windowSignals, 'REFUNDED');
+
+    // Честная выборка: статистика по паре, если накоплено достаточно исходов
+    const useSymbol = symWins + symLosses >= MIN_SAMPLE_FOR_STATS;
+    const wins = useSymbol ? symWins : allWins;
+    const losses = useSymbol ? symLosses : allLosses;
+    const refunds = useSymbol ? symRefunds : allRefunds;
+
     const decided = wins + losses;
     const enoughData = decided >= MIN_SAMPLE_FOR_STATS;
     const ci = enoughData ? wilsonCI95(wins, decided) : null;
@@ -471,7 +488,7 @@ export class SignalEngine extends EventEmitter {
       wilsonLowPct: ci ? ci.low : null,
       wilsonHighPct: ci ? ci.high : null,
       breakevenPct: Math.round((1 / (1 + DEFAULT_PAYOUT_K)) * 1000) / 10,
-      periodLabel: symFiltered.length >= MIN_SAMPLE_FOR_STATS ? `${symbol} · v1.0` : 'Все пары · v1.0',
+      periodLabel: useSymbol ? `${symbol} · ${STRATEGY_VERSION}` : `Все пары · ${STRATEGY_VERSION}`,
     };
   }
 

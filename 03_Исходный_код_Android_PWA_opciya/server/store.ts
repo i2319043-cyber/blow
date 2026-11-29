@@ -25,10 +25,25 @@ interface PersistedData {
   ledger: LedgerEntry[];
   forecasts: Forecast[];
   signals: MarketSignal[];
+  /**
+   * Счётчики по сигналам, вытесненным из ленты при её очистке.
+   * Благодаря им статистика стратегий не «обнуляется» после 1500 записей.
+   */
+  signalEvicted?: {
+    byStrategy: Record<string, SignalCounter>;
+    bySymbol: Record<string, SignalCounter>;
+  };
   chatMessages: ChatMessage[];
   auditLog: AdminAuditEntry[];
   nextLedgerId: number;
   nextAuditId: number;
+}
+
+/** Счётчик исходов сигналов (используется для агрегатов вне окна ленты) */
+export interface SignalCounter {
+  wins: number;
+  losses: number;
+  refunds: number;
 }
 
 class AppStore {
@@ -41,6 +56,9 @@ class AppStore {
       try {
         const raw = fs.readFileSync(STORE_PATH, 'utf-8');
         this.data = JSON.parse(raw) as PersistedData;
+        if (!this.data.signalEvicted) {
+          this.data.signalEvicted = { byStrategy: {}, bySymbol: {} };
+        }
         if (!Array.isArray(this.data.users) || this.data.users.length === 0) {
           this.data = this.createInitialData();
         }
@@ -142,6 +160,7 @@ class AppStore {
       ledger,
       forecasts: [],
       signals: [],
+      signalEvicted: { byStrategy: {}, bySymbol: {} },
       chatMessages,
       auditLog: [],
       nextLedgerId: 3,
@@ -421,11 +440,47 @@ class AppStore {
 
   public addSignal(sig: MarketSignal) {
     this.data.signals.unshift(sig);
-    // Keep memory bounded while retaining deep history for honest stats
+    // Ленту ограничиваем по памяти, но исходы вытесненных сигналов
+    // переносим в агрегаты, чтобы статистика стратегий не терялась
     if (this.data.signals.length > 1500) {
+      const evicted = this.data.signals.slice(1500);
       this.data.signals = this.data.signals.slice(0, 1500);
+      this.absorbEvictedSignals(evicted);
     }
     this.scheduleSave();
+  }
+
+  private absorbEvictedSignals(list: MarketSignal[]) {
+    if (!this.data.signalEvicted) {
+      this.data.signalEvicted = { byStrategy: {}, bySymbol: {} };
+    }
+    const bump = (counter: SignalCounter | undefined, outcome: MarketSignal['outcome']): SignalCounter => {
+      const c = counter ?? { wins: 0, losses: 0, refunds: 0 };
+      if (outcome === 'WON') c.wins += 1;
+      else if (outcome === 'LOST') c.losses += 1;
+      else if (outcome === 'REFUNDED') c.refunds += 1;
+      return c;
+    };
+    for (const sig of list) {
+      if (sig.outcome === 'PENDING' || sig.outcome === 'VOIDED') continue;
+      const { byStrategy, bySymbol } = this.data.signalEvicted;
+      byStrategy[sig.strategyCode] = bump(byStrategy[sig.strategyCode], sig.outcome);
+      const key = `${sig.strategyCode}|${sig.symbol}|${sig.durationSec}`;
+      bySymbol[key] = bump(bySymbol[key], sig.outcome);
+    }
+  }
+
+  public getEvictedForStrategy(strategyCode: string): SignalCounter {
+    return this.data.signalEvicted?.byStrategy[strategyCode] ?? { wins: 0, losses: 0, refunds: 0 };
+  }
+
+  public getEvictedForSymbol(
+    strategyCode: string,
+    symbol: string,
+    durationSec: number,
+  ): SignalCounter {
+    const key = `${strategyCode}|${symbol}|${durationSec}`;
+    return this.data.signalEvicted?.bySymbol[key] ?? { wins: 0, losses: 0, refunds: 0 };
   }
 
   // Chat

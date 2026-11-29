@@ -16,6 +16,11 @@ export interface InstrumentConfig {
   label: string;
   assetClass: 'FX' | 'METAL' | 'CRYPTO';
   sourceLabel: string;
+  /**
+   * Частота обновления источника:
+   * STREAM — поток котировок, POLL_20S — опрос раз в 20 с, DAILY — дневной референс.
+   */
+  refreshCadence?: 'STREAM' | 'POLL_20S' | 'DAILY';
   decimals: number;
   tickSize: number;
   pipSize: number;
@@ -217,6 +222,12 @@ export interface SystemStatus {
   lastTickAgeMs?: number;
   /** Порог, после которого тик считается задержанным, мс */
   tickStaleAfterMs?: number;
+  /** Сколько аномальных выбросов цены отброшено Spike Filter'ом */
+  spikesFiltered?: number;
+  /** Сессия FX/металлов (BTC торгуется круглосуточно) */
+  fxSession?: 'OPEN' | 'CLOSED' | 'ROLLOVER';
+  /** Ближайшее открытие рынка FX, мс */
+  nextFxOpenAt?: number;
   serverTimeUtc: number;
   freeSourcesSummary: string;
 }

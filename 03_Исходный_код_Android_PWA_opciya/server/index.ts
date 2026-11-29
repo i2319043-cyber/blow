@@ -12,6 +12,12 @@ import {
   SystemStatus,
 } from '../src/types.js';
 import { INSTRUMENTS, TICK_STALE_AFTER_MS, marketData } from './marketData.js';
+import {
+  canForecastExpireAt,
+  describeSession,
+  getMarketSession,
+  nextMarketOpenMs,
+} from './marketHours.js';
 import { corridorEngine } from './corridorEngine.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
@@ -65,6 +71,9 @@ function getSystemStatus(): SystemStatus {
     autoFallback: marketData.autoFallback,
     lastTickAgeMs: marketData.getMaxTickAgeMs(),
     tickStaleAfterMs: TICK_STALE_AFTER_MS,
+    spikesFiltered: marketData.spikesFiltered,
+    fxSession: getMarketSession('FX', Date.now()),
+    nextFxOpenAt: nextMarketOpenMs('FX', Date.now()),
     serverTimeUtc: Date.now(),
     freeSourcesSummary: 'Kraken Public WS v2 · ECB Frankfurter · GoldAPI (0 ₽)',
   };
@@ -123,6 +132,19 @@ app.post('/api/v1/quotes/corridor', (req, res) => {
   const { symbol, durationSec } = req.body as { symbol?: string; durationSec?: number };
   if (!symbol || !durationSec || !ALLOWED_DURATIONS.has(durationSec)) {
     res.status(400).json({ error: 'INVALID_PARAMS', message: 'Некорректный инструмент или срок.' });
+    return;
+  }
+  const inst = marketData.getInstrument(symbol);
+  const session = inst ? getMarketSession(inst.assetClass, Date.now()) : 'OPEN';
+  if (inst && marketData.feedMode === 'LIVE_FREE' && session !== 'OPEN') {
+    res.status(409).json({
+      error: session === 'ROLLOVER' ? 'ROLLOVER_WINDOW' : 'MARKET_CLOSED',
+      message:
+        session === 'ROLLOVER'
+          ? 'Окно ролловера 21:55–22:05 UTC — котировка коридора недоступна.'
+          : 'Рынок закрыт на выходные — котировка коридора недоступна.',
+      nextOpenAt: nextMarketOpenMs(inst.assetClass, Date.now()),
+    });
     return;
   }
   const quote = corridorEngine.createQuote(symbol, durationSec);
@@ -194,6 +216,29 @@ app.post('/api/v1/forecasts', (req, res) => {
   }
   if (tick.status === 'STALE') {
     res.status(409).json({ error: 'FEED_STALE', message: 'Котировки задерживаются — прогноз отклонён.' });
+    return;
+  }
+
+  // Торговые часы: вне сессии (LIVE_FREE) прогнозы не открываются
+  const session = getMarketSession(inst.assetClass, Date.now());
+  if (marketData.feedMode === 'LIVE_FREE' && session !== 'OPEN') {
+    res.status(409).json({
+      error: session === 'ROLLOVER' ? 'ROLLOVER_WINDOW' : 'MARKET_CLOSED',
+      message: `Прогнозы недоступны: ${describeSession(session).toLowerCase()}.`,
+      nextOpenAt: nextMarketOpenMs(inst.assetClass, Date.now()),
+    });
+    return;
+  }
+  // Срок прогноза не должен уходить за закрытие рынка (актуально для 2ч–6ч в пятницу)
+  if (
+    marketData.feedMode === 'LIVE_FREE' &&
+    !canForecastExpireAt(inst.assetClass, Date.now() + durationSec * 1000)
+  ) {
+    res.status(409).json({
+      error: 'MARKET_CLOSES_BEFORE_EXPIRY',
+      message: 'Срок прогноза выходит за торговую сессию — выберите более короткий срок.',
+      nextOpenAt: nextMarketOpenMs(inst.assetClass, Date.now()),
+    });
     return;
   }
 
