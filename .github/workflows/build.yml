@@ -6,26 +6,38 @@ on:
 
 permissions:
   contents: write
-  actions: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           java-version: "17"
           distribution: temurin
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android command-line tools
+        run: |
+          set -e
+          SDK="$HOME/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdtools.zip -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Accept licenses and install SDK packages
+        run: |
+          set -e
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
 
@@ -33,21 +45,17 @@ jobs:
         working-directory: android-atlas
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: AtlasMira-debug
           path: android-atlas/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Publish downloadable release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
           name: 3D Атлас Мира — APK
-          body: |
-            Отладочный APK для установки на Android.
-            Разрешите установку из неизвестного источника.
+          body: Отладочный APK. На телефоне разрешите установку из этого источника.
           files: android-atlas/app/build/outputs/apk/debug/app-debug.apk
           make_latest: true
         env:
