@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #0b1120;
+    --bg-surface: #131c31;
+    --bg-elevated: #1b2640;
+    --border-subtle: #24324d;
+    --accent-primary: #2563eb;
+    --dir-up: #10b981;
+    --dir-down: #ef4444;
+    --state-warn: #f59e0b;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #060b16;
+    color: #f8fafc;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Roboto', 'Segoe UI', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for Android horizontal pills & panels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.animate-pulse-soft {
+  animation: pulse-soft 1.8s ease-in-out infinite;
+}
+
+/* Crisp Daylight Android Theme (.theme-light) */
+.theme-light {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+.theme-light .bg-\[\#060B16\] {
+  background-color: #e2e8f0 !important;
+}
+.theme-light .bg-\[\#0B1120\],
+.theme-light .bg-\[\#0B1120\]\/95,
+.theme-light .bg-\[\#0B1120\]\/80,
+.theme-light .bg-\[\#0B1120\]\/60 {
+  background-color: #f8fafc !important;
+}
+.theme-light .bg-\[\#0F172A\],
+.theme-light .bg-\[\#0F172A\]\/95,
+.theme-light .bg-\[\#0F172A\]\/80,
+.theme-light .bg-\[\#0F172A\]\/60 {
+  background-color: #ffffff !important;
+}
+.theme-light .bg-\[\#131C31\],
+.theme-light .bg-\[\#131C31\]\/60,
+.theme-light .bg-slate-800,
+.theme-light .bg-slate-800\/90,
+.theme-light .bg-slate-900 {
+  background-color: #f1f5f9 !important;
+}
+.theme-light .bg-\[\#1B2640\] {
+  background-color: #e2e8f0 !important;
+}
+.theme-light .border-slate-800,
+.theme-light .border-slate-800\/80,
+.theme-light .border-slate-800\/60,
+.theme-light .border-slate-700,
+.theme-light .border-slate-700\/60 {
+  border-color: #cbd5e1 !important;
+}
+.theme-light .text-white:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-amber-600):not(.bg-sky-600),
+.theme-light .text-slate-100,
+.theme-light .text-slate-200 {
+  color: #0f172a !important;
+}
+.theme-light .bg-blue-600,
+.theme-light .bg-blue-600 *,
+.theme-light .bg-emerald-600,
+.theme-light .bg-emerald-600 *,
+.theme-light .bg-rose-600,
+.theme-light .bg-rose-600 *,
+.theme-light .bg-amber-600,
+.theme-light .bg-amber-600 * {
+  color: #ffffff !important;
+}
+.theme-light .text-slate-300 {
+  color: #334155 !important;
+}
+.theme-light .text-slate-400 {
+  color: #475569 !important;
+}
+.theme-light .text-slate-500 {
+  color: #64748b !important;
+}
+.theme-light .text-emerald-300,
+.theme-light .text-emerald-400 {
+  color: #059669 !important;
+}
+.theme-light .text-rose-300,
+.theme-light .text-rose-400 {
+  color: #dc2626 !important;
+}
+.theme-light .text-amber-200,
+.theme-light .text-amber-300,
+.theme-light .text-amber-400 {
+  color: #b45309 !important;
+}
+.theme-light .text-blue-200,
+.theme-light .text-blue-300,
+.theme-light .text-sky-200,
+.theme-light .text-sky-300 {
+  color: #1d4ed8 !important;
+}
+

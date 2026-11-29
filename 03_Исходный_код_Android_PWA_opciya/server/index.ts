@@ -1,0 +1,751 @@
+import http from 'node:http';
+import express from 'express';
+import cors from 'cors';
+import { WebSocketServer, WebSocket } from 'ws';
+import { v4 as uuidv4 } from 'uuid';
+import {
+  ChatAttachment,
+  Direction,
+  DURATION_OPTIONS,
+  FeedMode,
+  Forecast,
+  SystemStatus,
+} from '../src/types.js';
+import { INSTRUMENTS, marketData } from './marketData.js';
+import { corridorEngine } from './corridorEngine.js';
+import { signalEngine } from './signalEngine.js';
+import { store } from './store.js';
+
+const PORT = Number(process.env.API_PORT || 3001);
+const ALLOWED_DURATIONS = new Set(DURATION_OPTIONS.map((d) => d.sec));
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '8mb' }));
+
+// Helper to resolve active user from header (simulated JWT sub for Stage 1 prototype)
+function resolveUserId(req: express.Request): string {
+  const hdr = req.header('x-user-id');
+  if (hdr && store.getUser(hdr)) return hdr;
+  return store.getDefaultUser().id;
+}
+
+// Track WebSocket connections
+interface ClientSocket {
+  ws: WebSocket;
+  userId: string;
+  role: 'USER' | 'MANAGER';
+}
+const wsClients = new Set<ClientSocket>();
+
+function broadcastAll(payload: unknown) {
+  const str = JSON.stringify(payload);
+  for (const c of wsClients) {
+    if (c.ws.readyState === WebSocket.OPEN) {
+      c.ws.send(str);
+    }
+  }
+}
+
+function broadcastToUser(userId: string, payload: unknown) {
+  const str = JSON.stringify(payload);
+  for (const c of wsClients) {
+    if (c.ws.readyState === WebSocket.OPEN && (c.userId === userId || c.role === 'MANAGER')) {
+      c.ws.send(str);
+    }
+  }
+}
+
+function getSystemStatus(): SystemStatus {
+  return {
+    feedMode: marketData.feedMode,
+    krakenConnected: marketData.krakenConnected,
+    forceStale: marketData.forceStale,
+    forceClosed: marketData.forceClosed,
+    serverTimeUtc: Date.now(),
+    freeSourcesSummary: 'Kraken Public WS v2 · ECB Frankfurter · GoldAPI (0 ₽)',
+  };
+}
+
+// ============================================================
+// CLIENT API (/api/v1/*) — Приложение №1 («Опция»)
+// ============================================================
+
+app.get('/api/v1/health', (_req, res) => {
+  res.json({ ok: true, app: 'Опция', stage: 1, mode: 'educational_virtual_points', system: getSystemStatus() });
+});
+
+app.post('/api/v1/auth/session', (req, res) => {
+  const { displayName, contact, consent152Fz, acceptEduMode } = req.body as {
+    displayName?: string;
+    contact?: string;
+    consent152Fz?: boolean;
+    acceptEduMode?: boolean;
+  };
+  if (!consent152Fz || !acceptEduMode) {
+    res.status(400).json({
+      error: 'CONSENT_REQUIRED',
+      message: 'Необходимо подтвердить согласие 152-ФЗ и понимание учебного режима (виртуальные баллы).',
+    });
+    return;
+  }
+  const user =
+    contact && contact.trim()
+      ? store.registerOrLogin(displayName || 'Участник', contact)
+      : store.getDefaultUser();
+
+  res.json({
+    user,
+    balance: store.getBalance(user.id),
+    lockedStake: store.getLockedStake(user.id),
+  });
+});
+
+app.get('/api/v1/instruments', (_req, res) => {
+  const items = INSTRUMENTS.map((inst) => ({
+    ...inst,
+    tick: marketData.getLatestTick(inst.symbol) || null,
+  }));
+  res.json({ instruments: items, system: getSystemStatus() });
+});
+
+app.get('/api/v1/market/:symbol/candles', (req, res) => {
+  const symbol = decodeURIComponent(req.params.symbol);
+  const tf = (req.query.tf as '15s' | '1m' | '5m' | '15m' | '1h') || '1m';
+  const candles = marketData.getCandles(symbol, tf);
+  res.json({ symbol, tf, candles, tick: marketData.getLatestTick(symbol) || null });
+});
+
+app.post('/api/v1/quotes/corridor', (req, res) => {
+  const { symbol, durationSec } = req.body as { symbol?: string; durationSec?: number };
+  if (!symbol || !durationSec || !ALLOWED_DURATIONS.has(durationSec)) {
+    res.status(400).json({ error: 'INVALID_PARAMS', message: 'Некорректный инструмент или срок.' });
+    return;
+  }
+  const quote = corridorEngine.createQuote(symbol, durationSec);
+  res.json({ quote });
+});
+
+app.post('/api/v1/forecasts', (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'USER_NOT_FOUND' });
+    return;
+  }
+  if (user.status === 'BLOCKED') {
+    res.status(403).json({
+      error: 'ACCOUNT_BLOCKED',
+      message: `Аккаунт заблокирован руководителем: ${user.blockReason || 'причина не указана'}`,
+    });
+    return;
+  }
+
+  const { clientRequestId, symbol, direction, durationSec, stake, quoteId } = req.body as {
+    clientRequestId?: string;
+    symbol?: string;
+    direction?: Direction;
+    durationSec?: number;
+    stake?: number;
+    quoteId?: string;
+  };
+
+  if (!clientRequestId || !symbol || !direction || !durationSec || typeof stake !== 'number') {
+    res.status(400).json({ error: 'INVALID_PAYLOAD', message: 'Заполните все параметры прогноза.' });
+    return;
+  }
+  if (!ALLOWED_DURATIONS.has(durationSec)) {
+    res.status(400).json({ error: 'INVALID_DURATION', message: 'Допустимы сроки от 30 с до 6 ч.' });
+    return;
+  }
+  if (!['HIGHER', 'LOWER', 'CORRIDOR'].includes(direction)) {
+    res.status(400).json({ error: 'INVALID_DIRECTION' });
+    return;
+  }
+  if (stake < 10 || stake > 100_000 || !Number.isFinite(stake)) {
+    res.status(400).json({ error: 'INVALID_STAKE', message: 'Сумма прогноза должна быть от 10 до 100 000 баллов.' });
+    return;
+  }
+
+  // Idempotency check (anti double-click)
+  const dup = store.findForecastByClientRequest(userId, clientRequestId);
+  if (dup) {
+    res.json({
+      forecast: dup,
+      balance: store.getBalance(userId),
+      lockedStake: store.getLockedStake(userId),
+      idempotentReplay: true,
+    });
+    return;
+  }
+
+  const inst = marketData.getInstrument(symbol);
+  const tick = marketData.getLatestTick(symbol);
+  if (!inst || !tick) {
+    res.status(400).json({ error: 'INSTRUMENT_UNAVAILABLE', message: 'Нет данных по инструменту.' });
+    return;
+  }
+  if (tick.status === 'CLOSED') {
+    res.status(409).json({ error: 'MARKET_CLOSED', message: 'Рынок закрыт — прогнозы временно недоступны.' });
+    return;
+  }
+  if (tick.status === 'STALE') {
+    res.status(409).json({ error: 'FEED_STALE', message: 'Котировки задерживаются — прогноз отклонён.' });
+    return;
+  }
+
+  let p0 = tick.mid;
+  let lowerBound: number | null = null;
+  let upperBound: number | null = null;
+  let algoVersion: string | undefined;
+
+  if (direction === 'CORRIDOR') {
+    if (!quoteId) {
+      res.status(400).json({ error: 'QUOTE_REQUIRED', message: 'Требуется подтверждённое предложение границ коридора.' });
+      return;
+    }
+    const consumed = corridorEngine.consumeQuote(quoteId, symbol, durationSec);
+    if (!consumed.ok) {
+      res.status(409).json({ error: consumed.code, message: consumed.message });
+      return;
+    }
+    p0 = consumed.quote.p0;
+    lowerBound = consumed.quote.lower;
+    upperBound = consumed.quote.upper;
+    algoVersion = consumed.quote.algoVersion;
+  }
+
+  const roundedStake = Math.round(stake * 100) / 100;
+  const currentBalance = store.getBalance(userId);
+  if (currentBalance < roundedStake) {
+    res.status(400).json({
+      error: 'INSUFFICIENT_BALANCE',
+      message: `Недостаточно виртуальных баллов (доступно ${currentBalance} б.). Сбросьте баланс в Кабинете.`,
+    });
+    return;
+  }
+
+  const now = Date.now();
+  const forecast: Forecast = {
+    id: uuidv4(),
+    clientRequestId,
+    userId,
+    symbol,
+    direction,
+    stake: roundedStake,
+    payoutK: inst.payoutK,
+    durationSec,
+    p0,
+    lowerBound,
+    upperBound,
+    entryTickId: tick.tickId,
+    openedAt: now,
+    expiresAt: now + durationSec * 1000,
+    pEnd: null,
+    settlementTickId: null,
+    settledAt: null,
+    status: 'OPEN',
+    payoutAmount: 0,
+    netDelta: -roundedStake,
+    feedMode: marketData.feedMode,
+    algoVersion,
+  };
+
+  store.appendLedger(
+    userId,
+    'DEBIT_STAKE',
+    -roundedStake,
+    forecast.id,
+    `debit:${clientRequestId}`,
+    `Прогноз ${symbol} (${direction}, ${durationSec}с)`,
+  );
+  store.addForecast(forecast);
+
+  const balanceAfter = store.getBalance(userId);
+  const lockedStake = store.getLockedStake(userId);
+
+  broadcastToUser(userId, {
+    ch: 'forecasts:self',
+    event: 'FORECAST_OPENED',
+    forecast,
+    balanceAfter,
+    lockedStake,
+  });
+
+  res.status(201).json({ forecast, balance: balanceAfter, lockedStake });
+});
+
+app.get('/api/v1/forecasts/active', (req, res) => {
+  const userId = resolveUserId(req);
+  res.json({
+    forecasts: store.getOpenForecasts(userId),
+    balance: store.getBalance(userId),
+    lockedStake: store.getLockedStake(userId),
+  });
+});
+
+app.get('/api/v1/forecasts/history', (req, res) => {
+  const userId = resolveUserId(req);
+  const symbol = req.query.symbol as string | undefined;
+  const direction = req.query.direction as string | undefined;
+  const status = req.query.status as string | undefined;
+
+  let history = store.getUserForecastHistory(userId);
+  if (symbol && symbol !== 'ALL') history = history.filter((f) => f.symbol === symbol);
+  if (direction && direction !== 'ALL') history = history.filter((f) => f.direction === direction);
+  if (status && status !== 'ALL') history = history.filter((f) => f.status === status);
+
+  const allHistory = store.getUserForecastHistory(userId);
+  const wins = allHistory.filter((f) => f.status === 'WON').length;
+  const losses = allHistory.filter((f) => f.status === 'LOST').length;
+  const decided = wins + losses;
+  const winRatePct = decided > 0 ? Math.round((wins / decided) * 1000) / 10 : null;
+  const netPoints = Math.round(allHistory.reduce((acc, f) => acc + f.netDelta, 0) * 100) / 100;
+
+  // Build equity curve from ledger chronological entries
+  const ledgerChrono = [...store.getLedger(userId)].reverse();
+  const equityCurve = ledgerChrono.map((e) => ({ ts: e.createdAt, balance: e.balanceAfter, opType: e.opType }));
+
+  res.json({
+    forecasts: history,
+    summary: {
+      total: allHistory.length,
+      wins,
+      losses,
+      refunds: allHistory.filter((f) => f.status === 'REFUNDED' || f.status === 'VOIDED').length,
+      winRatePct,
+      breakevenPct: 55.6,
+      netPoints,
+    },
+    equityCurve,
+  });
+});
+
+app.get('/api/v1/forecasts/export.csv', (req, res) => {
+  const userId = resolveUserId(req);
+  const rows = store.getUserForecastHistory(userId);
+  const header = [
+    'ID',
+    'Инструмент',
+    'Тип',
+    'Срок_сек',
+    'Сумма_баллов',
+    'Цена_входа',
+    'Граница_L',
+    'Граница_U',
+    'Цена_расчета',
+    'Тик_расчета',
+    'Статус',
+    'Итог_баллов',
+    'Открыт_UTC',
+    'Закрыт_UTC',
+  ].join(',');
+
+  const lines = rows.map((f) =>
+    [
+      f.id,
+      f.symbol,
+      f.direction,
+      f.durationSec,
+      f.stake,
+      f.p0,
+      f.lowerBound ?? '',
+      f.upperBound ?? '',
+      f.pEnd ?? '',
+      f.settlementTickId ?? '',
+      f.status,
+      f.netDelta,
+      new Date(f.openedAt).toISOString(),
+      f.settledAt ? new Date(f.settledAt).toISOString() : '',
+    ].join(','),
+  );
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="opciya-history.csv"');
+  res.send('\uFEFF' + [header, ...lines].join('\n'));
+});
+
+app.get('/api/v1/signals', (req, res) => {
+  const symbol = req.query.symbol as string | undefined;
+  const direction = req.query.direction as string | undefined;
+  let signals = store.getSignals();
+  if (symbol && symbol !== 'ALL') signals = signals.filter((s) => s.symbol === symbol);
+  if (direction && direction !== 'ALL') signals = signals.filter((s) => s.direction === direction);
+  res.json({ signals: signals.slice(0, 60) });
+});
+
+app.get('/api/v1/account/me', (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'NOT_FOUND' });
+    return;
+  }
+  res.json({
+    user,
+    balance: store.getBalance(userId),
+    lockedStake: store.getLockedStake(userId),
+    ledgerCount: store.getLedger(userId).length,
+    sessions: store.getSessions(userId),
+    system: getSystemStatus(),
+  });
+});
+
+app.get('/api/v1/account/ledger', (req, res) => {
+  const userId = resolveUserId(req);
+  const entries = store.getLedger(userId);
+  const balance = store.getBalance(userId);
+  const reconciliationSum = Math.round(entries.reduce((acc, e) => acc + e.delta, 0) * 100) / 100;
+  res.json({
+    entries,
+    balance,
+    reconciliationSum,
+    integrityOk: balance === reconciliationSum,
+  });
+});
+
+app.post('/api/v1/account/sessions/revoke-others', (req, res) => {
+  const userId = resolveUserId(req);
+  const result = store.revokeOtherSessions(userId);
+  res.json(result);
+});
+
+app.post('/api/v1/account/reset-balance', (req, res) => {
+  const userId = resolveUserId(req);
+  try {
+    const result = store.resetBalance(userId);
+    broadcastToUser(userId, {
+      ch: 'forecasts:self',
+      event: 'BALANCE_UPDATED',
+      balanceAfter: result.balance,
+      lockedStake: store.getLockedStake(userId),
+    });
+    res.json({
+      balance: result.balance,
+      entry: result.entry,
+      message: 'Виртуальный баланс сброшен до 10 000 б. История прогнозов сохранена.',
+    });
+  } catch (err) {
+    const code = (err as Error).message;
+    if (code === 'ACTIVE_FORECASTS_EXIST') {
+      res.status(409).json({
+        error: code,
+        message: 'Дождитесь завершения активных прогнозов перед сбросом виртуального баланса.',
+      });
+      return;
+    }
+    res.status(500).json({ error: 'RESET_FAILED' });
+  }
+});
+
+// Chat endpoints
+app.get('/api/v1/chat/messages', (req, res) => {
+  const userId = resolveUserId(req);
+  res.json({ messages: store.getChatMessages(userId) });
+});
+
+app.post('/api/v1/chat/messages', (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'NOT_FOUND' });
+    return;
+  }
+  const { bodyText, clientMsgId, attachment } = req.body as {
+    bodyText?: string;
+    clientMsgId?: string;
+    attachment?: ChatAttachment | null;
+  };
+  if ((!bodyText || !bodyText.trim()) && !attachment) {
+    res.status(400).json({ error: 'EMPTY_MESSAGE' });
+    return;
+  }
+  if (attachment) {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowed.includes(attachment.mimeType) || attachment.sizeBytes > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'INVALID_ATTACHMENT', message: 'Допустимы только JPG/PNG/WebP до 5 МБ.' });
+      return;
+    }
+  }
+
+  const msg = store.addChatMessage(
+    userId,
+    userId,
+    'USER',
+    user.displayName,
+    bodyText || '',
+    clientMsgId || uuidv4(),
+    attachment || null,
+  );
+  broadcastToUser(userId, { ch: 'chat:thread', event: 'MESSAGE_NEW', message: msg });
+  res.status(201).json({ message: msg });
+});
+
+app.post('/api/v1/chat/read', (req, res) => {
+  const userId = resolveUserId(req);
+  const updated = store.markChatRead(userId, 'USER');
+  if (updated > 0) {
+    broadcastToUser(userId, { ch: 'chat:thread', event: 'MESSAGES_READ', readerRole: 'USER', threadUserId: userId });
+  }
+  res.json({ updated });
+});
+
+// Feed mode & QA state testing controls (for Stage 1 prototype verification)
+app.post('/api/v1/system/mode', (req, res) => {
+  const { feedMode, forceStale, forceClosed } = req.body as {
+    feedMode?: FeedMode;
+    forceStale?: boolean;
+    forceClosed?: boolean;
+  };
+  if (feedMode === 'LIVE_FREE' || feedMode === 'DEMO_SIM') {
+    marketData.setFeedMode(feedMode);
+  }
+  if (typeof forceStale === 'boolean' || typeof forceClosed === 'boolean') {
+    marketData.setQaOverrides({ forceStale, forceClosed });
+  }
+  const sys = getSystemStatus();
+  broadcastAll({ ch: 'system:status', system: sys });
+  res.json({ system: sys });
+});
+
+// ============================================================
+// MANAGER API (/api/v1/manager/*) — Готовый контракт для Приложения №2 (Этап 2)
+// NB: Эндпоинтов изменения котировок, исходов, границ и истории НЕ СУЩЕСТВУЕТ.
+// ============================================================
+
+function requireManagerAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const role = req.header('x-manager-role');
+  const totpOk = req.header('x-manager-2fa');
+  if (role !== 'MANAGER' || totpOk !== 'verified') {
+    res.status(403).json({
+      error: 'MANAGER_2FA_REQUIRED',
+      message: 'Доступ к /api/v1/manager/* требует роль MANAGER и подтверждённую 2FA (TOTP).',
+    });
+    return;
+  }
+  next();
+}
+
+app.get('/api/v1/manager/users', requireManagerAuth, (_req, res) => {
+  const users = store.getUsers().map((u) => {
+    const history = store.getUserForecastHistory(u.id);
+    const active = store.getOpenForecasts(u.id);
+    return {
+      ...u,
+      balance: store.getBalance(u.id),
+      lockedStake: store.getLockedStake(u.id),
+      activeCount: active.length,
+      historyCount: history.length,
+    };
+  });
+  res.json({ users });
+});
+
+app.get('/api/v1/manager/users/:id/overview', requireManagerAuth, (req, res) => {
+  const targetId = String(req.params.id);
+  const user = store.getUser(targetId);
+  if (!user) {
+    res.status(404).json({ error: 'USER_NOT_FOUND' });
+    return;
+  }
+  const ledger = store.getLedger(user.id);
+  const ledgerSum = Math.round(ledger.reduce((a, e) => a + e.delta, 0) * 100) / 100;
+  const history = store.getUserForecastHistory(user.id);
+  const wins = history.filter((f) => f.status === 'WON').length;
+  const decided = history.filter((f) => f.status === 'WON' || f.status === 'LOST').length;
+
+  res.json({
+    user,
+    balance: store.getBalance(user.id),
+    ledgerReconciliationSum: ledgerSum,
+    ledgerIntegrityOk: store.getBalance(user.id) === ledgerSum,
+    lockedStake: store.getLockedStake(user.id),
+    activeForecasts: store.getOpenForecasts(user.id),
+    recentHistory: history.slice(0, 20),
+    stats: {
+      totalForecasts: history.length,
+      winRatePct: decided > 0 ? Math.round((wins / decided) * 1000) / 10 : null,
+      resetsCount: ledger.filter((e) => e.opType === 'BALANCE_RESET').length,
+    },
+    apiContractNote: 'Только чтение баланса/истории. Правка котировок и исходов технически невозможна.',
+  });
+});
+
+app.get('/api/v1/manager/users/:id/ledger', requireManagerAuth, (req, res) => {
+  res.json({ ledger: store.getLedger(String(req.params.id)) });
+});
+
+app.patch('/api/v1/manager/users/:id/status', requireManagerAuth, (req, res) => {
+  const targetId = String(req.params.id);
+  const { status, reason } = req.body as { status?: 'ACTIVE' | 'BLOCKED'; reason?: string };
+  if (!status || !['ACTIVE', 'BLOCKED'].includes(status)) {
+    res.status(400).json({ error: 'INVALID_STATUS' });
+    return;
+  }
+  if (!reason || reason.trim().length < 5) {
+    res.status(400).json({ error: 'REASON_REQUIRED', message: 'Укажите причину (минимум 5 символов).' });
+    return;
+  }
+  const updated = store.setUserStatus(targetId, status, reason.trim(), 'mgr-001', 'Руководитель проекта');
+  if (!updated) {
+    res.status(404).json({ error: 'USER_NOT_FOUND' });
+    return;
+  }
+  broadcastToUser(updated.id, { ch: 'account:status', user: updated });
+  res.json({ user: updated });
+});
+
+app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, (req, res) => {
+  const targetUserId = String(req.params.userId);
+  const { bodyText } = req.body as { bodyText?: string };
+  if (!bodyText || !bodyText.trim()) {
+    res.status(400).json({ error: 'EMPTY_MESSAGE' });
+    return;
+  }
+  const msg = store.addChatMessage(
+    targetUserId,
+    'mgr-001',
+    'MANAGER',
+    'Руководитель проекта',
+    bodyText,
+    `mgr-${uuidv4()}`,
+    null,
+  );
+  store.markChatRead(targetUserId, 'MANAGER');
+  store.appendAudit('mgr-001', 'Руководитель проекта', 'CHAT_REPLY', targetUserId, 'Ответ в чате через Manager API');
+  broadcastToUser(targetUserId, { ch: 'chat:thread', event: 'MESSAGE_NEW', message: msg });
+  broadcastToUser(targetUserId, { ch: 'chat:thread', event: 'MESSAGES_READ', readerRole: 'MANAGER', threadUserId: targetUserId });
+  res.status(201).json({ message: msg });
+});
+
+app.get('/api/v1/manager/audit-log', requireManagerAuth, (_req, res) => {
+  res.json({ auditLog: store.getAuditLog() });
+});
+
+// ============================================================
+// SERVER-AUTHORITATIVE FORECAST SETTLEMENT WORKER
+// ============================================================
+
+function runSettlementPass() {
+  const now = Date.now();
+  const openList = store.getOpenForecasts();
+  for (const f of openList) {
+    if (now < f.expiresAt) continue;
+
+    const tick = marketData.getLatestTick(f.symbol);
+    const maxDelayMs = f.durationSec <= 300 ? 4000 : 6000;
+
+    // If feed is forced STALE or CLOSED past maxDelayMs, void & refund cleanly (QA-08)
+    if (!tick || tick.status !== 'ONLINE') {
+      if (now - f.expiresAt > maxDelayMs) {
+        const settled = store.settleForecast(f.id, 'VOIDED', tick?.mid ?? f.p0, tick?.tickId ?? f.entryTickId);
+        if (settled) {
+          broadcastToUser(f.userId, {
+            ch: 'forecasts:self',
+            event: 'FORECAST_SETTLED',
+            forecast: settled.forecast,
+            balanceAfter: settled.balanceAfter,
+            lockedStake: store.getLockedStake(f.userId),
+          });
+        }
+      }
+      continue;
+    }
+
+    const pEnd = tick.mid;
+    let outcome: 'WON' | 'LOST' | 'REFUNDED';
+    if (f.direction === 'HIGHER') {
+      outcome = pEnd > f.p0 ? 'WON' : pEnd === f.p0 ? 'REFUNDED' : 'LOST';
+    } else if (f.direction === 'LOWER') {
+      outcome = pEnd < f.p0 ? 'WON' : pEnd === f.p0 ? 'REFUNDED' : 'LOST';
+    } else {
+      // Corridor: L <= P_end <= U (inclusive)
+      outcome =
+        f.lowerBound !== null && f.upperBound !== null && pEnd >= f.lowerBound && pEnd <= f.upperBound
+          ? 'WON'
+          : 'LOST';
+    }
+
+    const settled = store.settleForecast(f.id, outcome, pEnd, tick.tickId);
+    if (settled) {
+      broadcastToUser(f.userId, {
+        ch: 'forecasts:self',
+        event: 'FORECAST_SETTLED',
+        forecast: settled.forecast,
+        balanceAfter: settled.balanceAfter,
+        lockedStake: store.getLockedStake(f.userId),
+      });
+    }
+  }
+}
+
+// ============================================================
+// HTTP + WEBSOCKET SERVER BOOTSTRAP
+// ============================================================
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+wss.on('connection', (ws, req) => {
+  const url = new URL(req.url || '/ws', 'http://127.0.0.1');
+  const userId = url.searchParams.get('userId') || store.getDefaultUser().id;
+  const role = url.searchParams.get('role') === 'MANAGER' ? 'MANAGER' : 'USER';
+  const client: ClientSocket = { ws, userId, role };
+  wsClients.add(client);
+
+  // Send immediate snapshot on connect
+  ws.send(
+    JSON.stringify({
+      ch: 'system:snapshot',
+      system: getSystemStatus(),
+      ticks: marketData.getAllTicks(),
+      activeForecasts: store.getOpenForecasts(userId),
+      balance: store.getBalance(userId),
+      lockedStake: store.getLockedStake(userId),
+    }),
+  );
+
+  ws.on('message', (raw) => {
+    try {
+      const msg = JSON.parse(raw.toString()) as { op?: string };
+      if (msg.op === 'ping') {
+        ws.send(JSON.stringify({ op: 'pong', ts: Date.now() }));
+      }
+    } catch {
+      // ignore
+    }
+  });
+
+  ws.on('close', () => {
+    wsClients.delete(client);
+  });
+});
+
+// Wire market & signal events to WS broadcast
+marketData.on('tick', (tick) => {
+  broadcastAll({ ch: 'quotes:tick', tick });
+});
+
+marketData.on('systemStatus', () => {
+  broadcastAll({ ch: 'system:status', system: getSystemStatus() });
+});
+
+signalEngine.on('signalNew', (signal) => {
+  broadcastAll({ ch: 'signals:new', signal });
+});
+
+signalEngine.on('signalsUpdated', () => {
+  broadcastAll({ ch: 'signals:updated' });
+});
+
+async function main() {
+  await marketData.start();
+  signalEngine.start();
+  setInterval(runSettlementPass, 250);
+
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`[opciya-api] Listening on http://127.0.0.1:${PORT} (proxied via Vite /api and /ws)`);
+  });
+}
+
+void main();

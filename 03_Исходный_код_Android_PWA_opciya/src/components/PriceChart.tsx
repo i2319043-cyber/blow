@@ -1,0 +1,850 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createChart,
+  createSeriesMarkers,
+  CandlestickSeries,
+  LineSeries,
+  ColorType,
+  LineStyle,
+  IChartApi,
+  ISeriesApi,
+  ISeriesMarkersPluginApi,
+  IPriceLine,
+  UTCTimestamp,
+  CandlestickData,
+  LineData,
+  SeriesMarker,
+} from 'lightweight-charts';
+import {
+  CandlestickChart,
+  TrendingUp,
+  Bell,
+  BellOff,
+  Plus,
+  Minus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import { Candle, CorridorQuote, Forecast, MarketTick } from '../types';
+
+type ChartTimeframe = '15s' | '1m' | '5m' | '15m' | '1h';
+
+export interface PriceLevel {
+  id: string;
+  symbol: string;
+  price: number;
+  alertEnabled: boolean;
+  triggered: boolean;
+  initialSide: 'above' | 'below';
+}
+
+interface PriceChartProps {
+  symbol: string;
+  decimals: number;
+  candles: Candle[];
+  latestTick: MarketTick | null;
+  timeframe: ChartTimeframe;
+  onChangeTimeframe: (tf: ChartTimeframe) => void;
+  corridorPreview: CorridorQuote | null;
+  showCorridorOverlay: boolean;
+  activeForecasts: Forecast[];
+  settledForecasts: Forecast[];
+  levels: PriceLevel[];
+  onAddLevel: (price: number, withAlert: boolean) => void;
+  onToggleLevelAlert: (id: string) => void;
+  onRemoveLevel: (id: string) => void;
+  theme: 'dark' | 'light';
+}
+
+function computeEMA(candles: Candle[], period: number) {
+  if (candles.length === 0) return [];
+  const k = 2 / (period + 1);
+  let ema = candles[0].close;
+  return candles.map((c, idx) => {
+    if (idx > 0) ema = c.close * k + ema * (1 - k);
+    return { time: c.time as UTCTimestamp, value: ema };
+  });
+}
+
+function computeBB(candles: Candle[], period = 20, mult = 2) {
+  const upper: { time: UTCTimestamp; value: number }[] = [];
+  const lower: { time: UTCTimestamp; value: number }[] = [];
+  for (let i = period - 1; i < candles.length; i++) {
+    const slice = candles.slice(i - period + 1, i + 1).map((c) => c.close);
+    const mean = slice.reduce((a, b) => a + b, 0) / period;
+    const sd = Math.sqrt(slice.reduce((a, b) => a + (b - mean) ** 2, 0) / period);
+    upper.push({ time: candles[i].time as UTCTimestamp, value: mean + mult * sd });
+    lower.push({ time: candles[i].time as UTCTimestamp, value: mean - mult * sd });
+  }
+  return { upper, lower };
+}
+
+function computeRSI(candles: Candle[], period = 14) {
+  const out: { time: UTCTimestamp; value: number }[] = [];
+  if (candles.length <= period) return out;
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    if (diff >= 0) gainSum += diff;
+    else lossSum -= diff;
+  }
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  const toRsi = (g: number, l: number) => (l === 0 ? 100 : 100 - 100 / (1 + g / l));
+  out.push({ time: candles[period].time as UTCTimestamp, value: Math.round(toRsi(avgGain, avgLoss) * 10) / 10 });
+  for (let i = period + 1; i < candles.length; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+    out.push({ time: candles[i].time as UTCTimestamp, value: Math.round(toRsi(avgGain, avgLoss) * 10) / 10 });
+  }
+  return out;
+}
+
+export const PriceChart: React.FC<PriceChartProps> = ({
+  symbol,
+  decimals,
+  candles,
+  latestTick,
+  timeframe,
+  onChangeTimeframe,
+  corridorPreview,
+  showCorridorOverlay,
+  activeForecasts,
+  settledForecasts,
+  levels,
+  onAddLevel,
+  onToggleLevelAlert,
+  onRemoveLevel,
+  theme,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const mainSeriesRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null>(null);
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<UTCTimestamp> | null>(null);
+  const ema9Ref = useRef<ISeriesApi<'Line'> | null>(null);
+  const ema21Ref = useRef<ISeriesApi<'Line'> | null>(null);
+  const bbUpRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const bbLowRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const rsiRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+
+  const [chartType, setChartType] = useState<'candles' | 'line'>('candles');
+  const [showEma, setShowEma] = useState(true);
+  const [showBb, setShowBb] = useState(false);
+  const [showRsi, setShowRsi] = useState(true);
+  const [levelDrawerOpen, setLevelDrawerOpen] = useState(false);
+  const [levelInput, setLevelInput] = useState('');
+  const [levelWithAlert, setLevelWithAlert] = useState(true);
+  const [hoverOhlc, setHoverOhlc] = useState<{
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  } | null>(null);
+
+  const symLevels = useMemo(() => levels.filter((l) => l.symbol === symbol), [levels, symbol]);
+
+  // Educational technical summary from closed candles (EMA 9/21 + RSI 14)
+  const techPulse = useMemo(() => {
+    if (candles.length < 25) return null;
+    const e9 = computeEMA(candles, 9);
+    const e21 = computeEMA(candles, 21);
+    const rsi = computeRSI(candles, 14);
+    const lastRsi = rsi[rsi.length - 1]?.value;
+    const lastE9 = e9[e9.length - 1]?.value;
+    const lastE21 = e21[e21.length - 1]?.value;
+    if (lastRsi === undefined || lastE9 === undefined || lastE21 === undefined) return null;
+
+    let label = 'Флэт';
+    let tone = 'text-slate-300 bg-slate-800/90 border-slate-700';
+    if (lastRsi >= 70) {
+      label = 'Перекуплен';
+      tone = 'text-amber-300 bg-amber-500/15 border-amber-500/40';
+    } else if (lastRsi <= 30) {
+      label = 'Перепродан';
+      tone = 'text-sky-300 bg-sky-500/15 border-sky-500/40';
+    } else if (lastE9 > lastE21 && lastRsi > 52) {
+      label = 'Бычий импульс';
+      tone = 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35';
+    } else if (lastE9 < lastE21 && lastRsi < 48) {
+      label = 'Медвежий импульс';
+      tone = 'text-rose-300 bg-rose-500/15 border-rose-500/35';
+    }
+    return { rsi: lastRsi, label, tone };
+  }, [candles]);
+
+  // Initialize / rebuild chart with explicit Two-Finger Pinch-to-Zoom & Touch Pan
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const isLight = theme === 'light';
+    const bgCol = isLight ? '#F8FAFC' : '#0B1120';
+    const gridCol = isLight ? '#E2E8F0' : '#1E293B';
+    const textCol = isLight ? '#334155' : '#94A3B8';
+
+    const chart = createChart(el, {
+      layout: {
+        background: { type: ColorType.Solid, color: bgCol },
+        textColor: textCol,
+        fontSize: 11,
+        panes: {
+          separatorColor: gridCol,
+          separatorHoverColor: '#64748B',
+          enableResize: false,
+        },
+      },
+      grid: {
+        vertLines: { color: gridCol },
+        horzLines: { color: gridCol },
+      },
+      crosshair: {
+        vertLine: { color: '#64748B', labelBackgroundColor: isLight ? '#334155' : '#1E293B' },
+        horzLine: { color: '#64748B', labelBackgroundColor: isLight ? '#334155' : '#1E293B' },
+      },
+      handleScale: {
+        pinch: true,
+        mouseWheel: true,
+        axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: { time: true, price: true },
+      },
+      handleScroll: {
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+        pressedMouseMove: true,
+        mouseWheel: true,
+      },
+      rightPriceScale: {
+        borderColor: gridCol,
+        scaleMargins: { top: 0.14, bottom: 0.12 },
+      },
+      timeScale: {
+        borderColor: gridCol,
+        timeVisible: true,
+        secondsVisible: timeframe === '15s',
+        rightOffset: 6,
+        minBarSpacing: 2,
+      },
+      width: el.clientWidth,
+      height: el.clientHeight || (showRsi ? 295 : 245),
+    });
+
+    const priceFormat = {
+      type: 'price' as const,
+      precision: decimals,
+      minMove: Math.pow(10, -decimals),
+    };
+
+    const mainSeries =
+      chartType === 'candles'
+        ? chart.addSeries(CandlestickSeries, {
+            upColor: '#10B981',
+            downColor: '#EF4444',
+            borderUpColor: '#10B981',
+            borderDownColor: '#EF4444',
+            wickUpColor: '#10B981',
+            wickDownColor: '#EF4444',
+            priceFormat,
+          })
+        : chart.addSeries(LineSeries, {
+            color: '#2563EB',
+            lineWidth: 2,
+            priceFormat,
+          });
+
+    const markersPlugin = createSeriesMarkers<UTCTimestamp>(
+      mainSeries as unknown as ISeriesApi<'Candlestick', UTCTimestamp>,
+      [],
+    );
+
+    const ema9 = chart.addSeries(LineSeries, {
+      color: '#0EA5E9',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const ema21 = chart.addSeries(LineSeries, {
+      color: '#F59E0B',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const bbUp = chart.addSeries(LineSeries, {
+      color: 'rgba(148, 163, 184, 0.5)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const bbLow = chart.addSeries(LineSeries, {
+      color: 'rgba(148, 163, 184, 0.5)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+
+    let rsiSeries: ISeriesApi<'Line'> | null = null;
+    if (showRsi) {
+      rsiSeries = chart.addSeries(
+        LineSeries,
+        {
+          color: '#8B5CF6',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
+          autoscaleInfoProvider: () => ({
+            priceRange: { minValue: 10, maxValue: 90 },
+          }),
+        },
+        1,
+      );
+      rsiSeries.createPriceLine({
+        price: 70,
+        color: 'rgba(245, 158, 11, 0.55)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '70',
+      });
+      rsiSeries.createPriceLine({
+        price: 30,
+        color: 'rgba(14, 165, 233, 0.55)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '30',
+      });
+      const panes = chart.panes();
+      if (panes[1]) {
+        panes[1].setHeight(66);
+      }
+    }
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time || !param.seriesData) {
+        setHoverOhlc(null);
+        return;
+      }
+      const d = param.seriesData.get(mainSeries);
+      if (!d) {
+        setHoverOhlc(null);
+        return;
+      }
+      if ('open' in d) {
+        const c = d as CandlestickData;
+        setHoverOhlc({ open: c.open, high: c.high, low: c.low, close: c.close });
+      } else if ('value' in d) {
+        const l = d as LineData;
+        setHoverOhlc({ open: l.value, high: l.value, low: l.value, close: l.value });
+      }
+    });
+
+    chartRef.current = chart;
+    mainSeriesRef.current = mainSeries;
+    markersPluginRef.current = markersPlugin;
+    ema9Ref.current = ema9;
+    ema21Ref.current = ema21;
+    bbUpRef.current = bbUp;
+    bbLowRef.current = bbLow;
+    rsiRef.current = rsiSeries;
+    priceLinesRef.current = [];
+
+    const ro = new ResizeObserver(() => {
+      if (containerRef.current && chartRef.current) {
+        chartRef.current.applyOptions({
+          width: containerRef.current.clientWidth,
+          height: containerRef.current.clientHeight || (showRsi ? 295 : 245),
+        });
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      chart.remove();
+      chartRef.current = null;
+      mainSeriesRef.current = null;
+      markersPluginRef.current = null;
+      rsiRef.current = null;
+    };
+  }, [symbol, decimals, chartType, timeframe, showRsi, theme]);
+
+  // Populate historical candles + indicators + settled forecast markers
+  useEffect(() => {
+    const main = mainSeriesRef.current;
+    if (!main || candles.length === 0) return;
+
+    const sorted = [...candles].sort((a, b) => a.time - b.time);
+    const dedup: Candle[] = [];
+    for (const c of sorted) {
+      if (dedup.length === 0 || dedup[dedup.length - 1].time < c.time) {
+        dedup.push(c);
+      } else {
+        dedup[dedup.length - 1] = c;
+      }
+    }
+
+    if (chartType === 'candles') {
+      (main as ISeriesApi<'Candlestick'>).setData(
+        dedup.map((c) => ({
+          time: c.time as UTCTimestamp,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
+    } else {
+      (main as ISeriesApi<'Line'>).setData(
+        dedup.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.close,
+        })),
+      );
+    }
+
+    if (showEma) {
+      ema9Ref.current?.setData(computeEMA(dedup, 9));
+      ema21Ref.current?.setData(computeEMA(dedup, 21));
+    } else {
+      ema9Ref.current?.setData([]);
+      ema21Ref.current?.setData([]);
+    }
+
+    if (showBb) {
+      const bb = computeBB(dedup, 20, 2);
+      bbUpRef.current?.setData(bb.upper);
+      bbLowRef.current?.setData(bb.lower);
+    } else {
+      bbUpRef.current?.setData([]);
+      bbLowRef.current?.setData([]);
+    }
+
+    if (showRsi && rsiRef.current) {
+      rsiRef.current.setData(computeRSI(dedup, 14));
+    }
+
+    // Plot settled forecast markers on nearest candle
+    if (markersPluginRef.current && dedup.length > 0) {
+      const firstT = dedup[0].time;
+      const lastT = dedup[dedup.length - 1].time;
+      const symSettled = settledForecasts
+        .filter((f) => f.symbol === symbol)
+        .slice(0, 18);
+
+      const markers: SeriesMarker<UTCTimestamp>[] = [];
+      for (const f of symSettled) {
+        const tsSec = Math.floor((f.settledAt || f.openedAt) / 1000);
+        if (tsSec < firstT - 60 || tsSec > lastT + 3600) continue;
+        // Find closest candle time
+        let closest = dedup[dedup.length - 1].time;
+        let bestDiff = Infinity;
+        for (const c of dedup) {
+          const d = Math.abs(c.time - tsSec);
+          if (d < bestDiff) {
+            bestDiff = d;
+            closest = c.time;
+          }
+        }
+        const won = f.status === 'WON';
+        const lost = f.status === 'LOST';
+        markers.push({
+          time: closest as UTCTimestamp,
+          position: f.direction === 'LOWER' ? 'aboveBar' : 'belowBar',
+          color: won ? '#10B981' : lost ? '#EF4444' : '#94A3B8',
+          shape: f.direction === 'HIGHER' ? 'arrowUp' : f.direction === 'LOWER' ? 'arrowDown' : 'circle',
+          text: `${won ? '✓' : lost ? '✕' : '='} ${f.netDelta > 0 ? '+' : ''}${f.netDelta}`,
+        });
+      }
+      markers.sort((a, b) => Number(a.time) - Number(b.time));
+      markersPluginRef.current.setMarkers(markers);
+    }
+  }, [candles, chartType, showEma, showBb, showRsi, settledForecasts, symbol]);
+
+  // Live tick update on the rightmost bar
+  useEffect(() => {
+    const main = mainSeriesRef.current;
+    if (!main || !latestTick || latestTick.symbol !== symbol || candles.length === 0) return;
+
+    const bucketSec =
+      timeframe === '15s'
+        ? 15
+        : timeframe === '1m'
+          ? 60
+          : timeframe === '5m'
+            ? 300
+            : timeframe === '15m'
+              ? 900
+              : 3600;
+    const t = (Math.floor(latestTick.ts / 1000 / bucketSec) * bucketSec) as UTCTimestamp;
+    const last = candles[candles.length - 1];
+    if (t < last.time) return;
+
+    const price = latestTick.mid;
+    if (chartType === 'candles') {
+      const sameBar = t === last.time;
+      (main as ISeriesApi<'Candlestick'>).update({
+        time: t,
+        open: sameBar ? last.open : price,
+        high: sameBar ? Math.max(last.high, price) : price,
+        low: sameBar ? Math.min(last.low, price) : price,
+        close: price,
+      });
+    } else {
+      (main as ISeriesApi<'Line'>).update({ time: t, value: price });
+    }
+  }, [latestTick, symbol, candles, timeframe, chartType]);
+
+  // Draw Corridor [L, U] preview lines + Active forecast lines + User S/R Price Levels & Alerts
+  useEffect(() => {
+    const main = mainSeriesRef.current;
+    if (!main) return;
+
+    for (const pl of priceLinesRef.current) {
+      try {
+        main.removePriceLine(pl);
+      } catch {
+        // ignore
+      }
+    }
+    priceLinesRef.current = [];
+
+    if (showCorridorOverlay && corridorPreview?.available) {
+      priceLinesRef.current.push(
+        main.createPriceLine({
+          price: corridorPreview.upper,
+          color: '#60A5FA',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'U · Коридор',
+        }),
+        main.createPriceLine({
+          price: corridorPreview.lower,
+          color: '#60A5FA',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'L · Коридор',
+        }),
+      );
+    }
+
+    const symForecasts = activeForecasts.filter((f) => f.symbol === symbol);
+    for (const f of symForecasts) {
+      if (f.direction === 'CORRIDOR' && f.lowerBound !== null && f.upperBound !== null) {
+        priceLinesRef.current.push(
+          main.createPriceLine({
+            price: f.upperBound,
+            color: '#38BDF8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `Актив U (${f.stake} б.)`,
+          }),
+          main.createPriceLine({
+            price: f.lowerBound,
+            color: '#38BDF8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `Актив L (${f.stake} б.)`,
+          }),
+        );
+      } else {
+        priceLinesRef.current.push(
+          main.createPriceLine({
+            price: f.p0,
+            color: f.direction === 'HIGHER' ? '#10B981' : '#EF4444',
+            lineWidth: 1,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: `${f.direction === 'HIGHER' ? '↑' : '↓'} ${f.stake} б.`,
+          }),
+        );
+      }
+    }
+
+    for (const lvl of symLevels) {
+      priceLinesRef.current.push(
+        main.createPriceLine({
+          price: lvl.price,
+          color: lvl.triggered ? '#10B981' : lvl.alertEnabled ? '#F59E0B' : '#A855F7',
+          lineWidth: 1,
+          lineStyle: LineStyle.LargeDashed,
+          axisLabelVisible: true,
+          title: lvl.alertEnabled ? (lvl.triggered ? '✓ Алерт' : '🔔 Алерт') : 'Уровень',
+        }),
+      );
+    }
+  }, [showCorridorOverlay, corridorPreview, activeForecasts, symLevels, symbol]);
+
+  // Programmatic Zoom helpers (+ / - / reset) complementing native 2-finger pinch-to-zoom
+  const zoomChart = (factor: number) => {
+    const ts = chartRef.current?.timeScale();
+    if (!ts) return;
+    const range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const span = range.to - range.from;
+    const nextSpan = Math.max(12, Math.min(240, span * factor));
+    const right = range.to;
+    ts.setVisibleLogicalRange({ from: right - nextSpan, to: right });
+  };
+
+  const resetZoom = () => {
+    chartRef.current?.timeScale().resetTimeScale();
+    chartRef.current?.timeScale().scrollToRealTime();
+  };
+
+  const handleOpenLevelDrawer = () => {
+    if (!levelDrawerOpen && latestTick) {
+      setLevelInput(latestTick.mid.toFixed(decimals));
+    }
+    setLevelDrawerOpen((v) => !v);
+  };
+
+  const handleSubmitLevel = (e: React.FormEvent) => {
+    e.preventDefault();
+    const p = Number(levelInput.replace(',', '.'));
+    if (!Number.isFinite(p) || p <= 0) return;
+    onAddLevel(p, levelWithAlert);
+    setLevelDrawerOpen(false);
+  };
+
+  const timeframes: { id: ChartTimeframe; label: string }[] = [
+    { id: '15s', label: '15с' },
+    { id: '1m', label: '1м' },
+    { id: '5m', label: '5м' },
+    { id: '15m', label: '15м' },
+    { id: '1h', label: '1ч' },
+  ];
+
+  return (
+    <section className="bg-[#0B1120] border-b border-slate-800/80">
+      {/* Compact Android Chart Controls Bar */}
+      <div className="flex items-center justify-between px-3 py-1.5 gap-1.5 border-b border-slate-800/60 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 shrink-0">
+          {timeframes.map((tf) => (
+            <button
+              key={tf.id}
+              type="button"
+              onClick={() => onChangeTimeframe(tf.id)}
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                timeframe === tf.id
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200 bg-[#131C31]'
+              }`}
+            >
+              {tf.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setChartType(chartType === 'candles' ? 'line' : 'candles')}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#131C31] text-slate-300 hover:text-white border border-slate-800 cursor-pointer"
+            title="Свечи / Линия"
+          >
+            {chartType === 'candles' ? (
+              <CandlestickChart className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <TrendingUp className="w-3.5 h-3.5 text-blue-400" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowEma((v) => !v)}
+            className={`px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+              showEma
+                ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                : 'bg-[#131C31] text-slate-400 border-slate-800'
+            }`}
+          >
+            EMA
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowBb((v) => !v)}
+            className={`px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+              showBb
+                ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
+                : 'bg-[#131C31] text-slate-400 border-slate-800'
+            }`}
+          >
+            BB
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowRsi((v) => !v)}
+            className={`px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+              showRsi
+                ? 'bg-violet-500/20 text-violet-300 border-violet-500/45'
+                : 'bg-[#131C31] text-slate-400 border-slate-800'
+            }`}
+          >
+            RSI
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenLevelDrawer}
+            className={`flex items-center gap-0.5 px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+              levelDrawerOpen || symLevels.length > 0
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/45'
+                : 'bg-[#131C31] text-slate-400 border-slate-800'
+            }`}
+            title="Горизонтальный уровень и ценовой алерт"
+          >
+            <Bell className="w-3 h-3" />
+            {symLevels.length > 0 ? symLevels.length : ''}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => zoomChart(1.35)}
+            className="p-1 rounded-lg bg-[#131C31] text-slate-300 border border-slate-800 cursor-pointer"
+            title="Отдалить (или свести 2 пальца)"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomChart(0.72)}
+            className="p-1 rounded-lg bg-[#131C31] text-slate-300 border border-slate-800 cursor-pointer"
+            title="Приблизить (или развести 2 пальца)"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={resetZoom}
+            className="p-1 rounded-lg bg-[#131C31] text-slate-400 hover:text-white border border-slate-800 cursor-pointer"
+            title="Сбросить масштаб"
+          >
+            <RotateCcw className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Support/Resistance Level & Price Alert Bar */}
+      {(levelDrawerOpen || symLevels.length > 0) && (
+        <div className="px-3 py-1.5 bg-[#0F172A] border-b border-slate-800/80 space-y-1.5">
+          {levelDrawerOpen && (
+            <form onSubmit={handleSubmitLevel} className="flex items-center gap-1.5">
+              <input
+                type="number"
+                step="any"
+                value={levelInput}
+                onChange={(e) => setLevelInput(e.target.value)}
+                placeholder="Цена уровня"
+                className="w-28 bg-[#0B1120] border border-slate-700 focus:border-amber-500 rounded-lg px-2 py-1 text-xs font-mono text-white focus:outline-none tabular-nums"
+              />
+              <button
+                type="button"
+                onClick={() => setLevelWithAlert((v) => !v)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-bold border cursor-pointer ${
+                  levelWithAlert
+                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                    : 'bg-[#131C31] border-slate-700 text-slate-400'
+                }`}
+              >
+                {levelWithAlert ? <Bell className="w-3 h-3" /> : <BellOff className="w-3 h-3" />}
+                Алерт
+              </button>
+              <button
+                type="submit"
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-[11px] font-bold text-white cursor-pointer"
+              >
+                + Линия
+              </button>
+            </form>
+          )}
+
+          {symLevels.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {symLevels.map((lvl) => (
+                <div
+                  key={lvl.id}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-mono tabular-nums shrink-0 ${
+                    lvl.triggered
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : lvl.alertEnabled
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                        : 'bg-purple-500/15 border-purple-500/40 text-purple-200'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onToggleLevelAlert(lvl.id)}
+                    className="cursor-pointer"
+                    title="Вкл/выкл звуковой алерт"
+                  >
+                    {lvl.alertEnabled ? <Bell className="w-2.5 h-2.5" /> : <BellOff className="w-2.5 h-2.5 opacity-60" />}
+                  </button>
+                  <span>{lvl.price.toFixed(decimals)}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveLevel(lvl.id)}
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                    title="Удалить уровень"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Live Canvas Container with touch-action: none so 2-finger pinch zooms chart smoothly */}
+      <div className={`relative w-full transition-all ${showRsi ? 'h-[296px] sm:h-[315px]' : 'h-[245px] sm:h-[265px]'}`}>
+        <div ref={containerRef} className="w-full h-full touch-none" />
+
+        {/* Live Interactive OHLC Crosshair Legend OR Bid/Ask */}
+        <div className="pointer-events-none absolute top-1.5 left-2.5 right-14 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-2 text-[10px] text-slate-400 bg-[#0B1120]/80 px-2 py-0.5 rounded-md backdrop-blur-xs tabular-nums font-mono truncate">
+            {hoverOhlc ? (
+              <>
+                <span>O <strong className="text-slate-200">{hoverOhlc.open.toFixed(decimals)}</strong></span>
+                <span>H <strong className="text-emerald-400">{hoverOhlc.high.toFixed(decimals)}</strong></span>
+                <span>L <strong className="text-rose-400">{hoverOhlc.low.toFixed(decimals)}</strong></span>
+                <span>C <strong className="text-white">{hoverOhlc.close.toFixed(decimals)}</strong></span>
+              </>
+            ) : latestTick ? (
+              <>
+                <span>Bid <strong className="text-slate-200">{latestTick.bid.toFixed(decimals)}</strong></span>
+                <span>Ask <strong className="text-slate-200">{latestTick.ask.toFixed(decimals)}</strong></span>
+              </>
+            ) : null}
+          </div>
+
+          {techPulse && (
+            <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold shrink-0 tabular-nums ${techPulse.tone}`}>
+              RSI {techPulse.rsi.toFixed(0)} · {techPulse.label}
+            </span>
+          )}
+        </div>
+
+        <div className="pointer-events-none absolute bottom-1.5 left-2.5 text-[9px] text-slate-500/80">
+          Pinch-to-Zoom 2 пальцами · Lightweight Charts · {latestTick?.source || ''}
+        </div>
+      </div>
+    </section>
+  );
+};

@@ -1,0 +1,3573 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Опция — Интерактивный Android-прототип (Этап 1)</title>
+<style>
+  :root {
+    --bg-outer: #050914;
+    --bg-canvas: #0b1120;
+    --bg-surface: #131c31;
+    --bg-elevated: #1b2742;
+    --border: #23314d;
+    --border-strong: #334669;
+    --text: #f8fafc;
+    --text-muted: #94a3b8;
+    --text-dim: #64748b;
+    --blue: #2563eb;
+    --blue-light: #60a5fa;
+    --green: #10b981;
+    --red: #ef4444;
+    --amber: #f59e0b;
+    --indigo: #6366f1;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: var(--bg-outer);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", "DejaVu Sans", sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+  button { font-family: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+  button:disabled { cursor: not-allowed; opacity: 0.55; }
+  input { font-family: inherit; }
+
+  /* Outer shell (Android frame on desktop) */
+  .page-wrap {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0;
+  }
+  .desktop-bar {
+    display: none;
+    width: 100%;
+    max-width: 420px;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .desktop-bar .dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--green); margin-right: 6px;
+  }
+  .frame-btn {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-size: 11px;
+    color: #cbd5e1;
+  }
+  .frame-btn:hover { background: var(--bg-elevated); }
+
+  .app-shell {
+    width: 100%;
+    max-width: 420px;
+    min-height: 100vh;
+    background: var(--bg-canvas);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .app-shell.wide { max-width: 920px; }
+
+  @media (min-width: 520px) {
+    .page-wrap { padding: 10px 12px 16px; }
+    .desktop-bar { display: flex; }
+    .app-shell {
+      min-height: 820px;
+      height: calc(100vh - 58px);
+      max-height: 920px;
+      border-radius: 26px;
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+      overflow: hidden;
+    }
+    .app-shell.wide { border-radius: 16px; }
+  }
+
+  /* Sticky Top Bar */
+  .top-bar {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(11, 17, 32, 0.96);
+    border-bottom: 1px solid var(--border);
+  }
+  .edu-strip {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    padding: 4px 12px;
+    background: #14224a;
+    border-bottom: 1px solid #1e3a8a;
+    font-size: 10.5px; font-weight: 700; color: #bfdbfe;
+  }
+  .edu-left { display: flex; align-items: center; gap: 6px; }
+  .edu-dot { width: 6px; height: 6px; border-radius: 50%; background: #60a5fa; }
+  .feed-chip {
+    font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 6px;
+    background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  .header-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px;
+  }
+  .brand-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .logo-box {
+    width: 34px; height: 34px; border-radius: 11px; flex-shrink: 0;
+    background: linear-gradient(135deg, #2563eb, #1e3a8a);
+    border: 1px solid rgba(147, 197, 253, 0.35);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; font-weight: 900; color: #fff;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  }
+  .inst-btn {
+    display: flex; align-items: center; gap: 6px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 5px 10px;
+    text-align: left;
+  }
+  .inst-btn:hover { background: var(--bg-elevated); }
+  .inst-sym { font-size: 12.5px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 4px; }
+  .inst-price-row { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 11px; }
+  .bal-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 4px 10px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+  .bal-lbl { font-size: 9px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-muted); font-weight: 700; }
+  .bal-val { font-size: 12.5px; font-weight: 800; color: #fff; }
+  .bal-locked { font-size: 9.5px; color: #93c5fd; }
+
+  .sys-banner {
+    display: none; align-items: center; gap: 7px;
+    padding: 6px 12px; font-size: 11px; font-weight: 600;
+    border-top: 1px solid rgba(255,255,255,0.08);
+  }
+  .sys-banner.show { display: flex; }
+  .sys-banner.err { background: #450a0a; color: #fecaca; }
+  .sys-banner.warn { background: #451a03; color: #fde68a; }
+  .sys-banner.muted { background: #1e293b; color: #cbd5e1; }
+
+  /* Main scrollable viewport */
+  .main-content {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  /* Active forecasts strip */
+  .active-strip {
+    background: #0f172a;
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+  }
+  .active-strip.hidden { display: none; }
+  .active-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 10.5px; font-weight: 800; color: #93c5fd; text-transform: uppercase;
+    letter-spacing: 0.4px; margin-bottom: 6px;
+  }
+  .active-card {
+    background: var(--bg-surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 8px 10px; margin-bottom: 6px;
+    cursor: pointer;
+  }
+  .active-card:last-child { margin-bottom: 0; }
+  .active-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .progress-track { height: 4px; background: #1e293b; border-radius: 99px; overflow: hidden; margin-top: 6px; }
+  .progress-fill { height: 100%; border-radius: 99px; transition: width 0.25s linear; }
+
+  /* Chart Section */
+  .chart-toolbar {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    padding: 6px 12px; border-bottom: 1px solid #172136;
+    overflow-x: auto;
+  }
+  .btn-group { display: flex; gap: 4px; flex-shrink: 0; }
+  .chip-btn {
+    padding: 4px 8px; border-radius: 8px; font-size: 11px; font-weight: 700;
+    background: var(--bg-surface); color: var(--text-muted); border: 1px solid #1e293b;
+  }
+  .chip-btn.on { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .chip-btn.ema-on { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); }
+  .chip-btn.bb-on { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; border-color: rgba(99, 102, 241, 0.45); }
+  .chip-btn.lvl-on { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border-color: rgba(245, 158, 11, 0.5); }
+
+  .levels-bar {
+    display: none;
+    padding: 6px 12px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    flex-direction: column;
+    gap: 6px;
+  }
+  .levels-bar.show { display: flex; }
+  .levels-form { display: flex; align-items: center; gap: 6px; }
+  .lvl-input {
+    width: 112px; padding: 5px 8px; border-radius: 8px;
+    background: var(--bg-canvas); border: 1px solid var(--border-strong);
+    color: var(--text); font-size: 11.5px; font-weight: 700; outline: none;
+  }
+  .lvl-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+  .lvl-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 7px; border-radius: 8px; font-size: 10.5px; font-weight: 700;
+    border: 1px solid rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.14); color: #fcd34d;
+    flex-shrink: 0;
+  }
+  .lvl-chip.no-alert { border-color: rgba(168, 85, 247, 0.45); background: rgba(168, 85, 247, 0.14); color: #d8b4fe; }
+  .lvl-chip.hit { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+
+  .chart-box {
+    position: relative;
+    height: 238px;
+    width: 100%;
+    background: var(--bg-canvas);
+    border-bottom: 1px solid var(--border);
+    user-select: none;
+    touch-action: none;
+  }
+  #priceCanvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+
+  /* Education & EV Modal */
+  .edu-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; background: var(--bg-canvas); padding: 4px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 10px; }
+  .edu-tab-btn { padding: 7px; border-radius: 9px; font-size: 11.5px; font-weight: 700; color: var(--text-muted); }
+  .edu-tab-btn.on { background: var(--blue); color: #fff; }
+  .edu-kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin: 10px 0; }
+  .edu-kpi { background: var(--bg-canvas); border: 1px solid var(--border); border-radius: 11px; padding: 8px; }
+  .edu-kpi .k { font-size: 10px; color: var(--text-muted); }
+  .edu-kpi .v { font-size: 15px; font-weight: 900; margin-top: 2px; }
+  .edu-slider { width: 100%; accent-color: var(--blue); cursor: pointer; }
+
+  /* 4-Digit Android PIN Lock Screen */
+  .pin-overlay {
+    display: none;
+    position: fixed; inset: 0; z-index: 70;
+    background: rgba(5, 9, 20, 0.96);
+    align-items: center; justify-content: center; padding: 20px;
+  }
+  .pin-overlay.show { display: flex; }
+  .pin-card {
+    width: 100%; max-width: 310px;
+    display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center;
+  }
+  .pin-dots { display: flex; gap: 12px; margin: 4px 0; }
+  .pin-dot {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid var(--border-strong); background: transparent;
+    transition: background 0.12s, border-color 0.12s, transform 0.12s;
+  }
+  .pin-dot.filled { background: var(--blue-light); border-color: var(--blue-light); transform: scale(1.1); }
+  .pin-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; }
+  .pin-key {
+    height: 52px; border-radius: 15px;
+    background: var(--bg-surface); border: 1px solid var(--border);
+    font-size: 18px; font-weight: 800; color: var(--text);
+  }
+  .pin-key:active { transform: scale(0.95); background: var(--bg-elevated); }
+  .pin-key.muted { background: transparent; border-color: transparent; font-size: 12px; color: var(--text-muted); }
+
+  /* Daylight Android Theme (.theme-light) */
+  body.theme-light {
+    --bg-outer: #e2e8f0;
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-elevated: #f1f5f9;
+    --border: #cbd5e1;
+    --border-strong: #94a3b8;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --text-dim: #64748b;
+  }
+  body.theme-light .app-shell,
+  body.theme-light .topbar,
+  body.theme-light .bottom-nav,
+  body.theme-light .drawer-panel,
+  body.theme-light .modal-sheet {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  body.theme-light .top-mode-strip,
+  body.theme-light .active-strip,
+  body.theme-light .watchlist-strip {
+    background: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+  }
+  body.theme-light .inst-trigger,
+  body.theme-light .stake-input,
+  body.theme-light .dur-btn,
+  body.theme-light .cor-cell,
+  body.theme-light .search-inp,
+  body.theme-light .chat-input,
+  body.theme-light .btn-sec {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+  body.theme-light .dur-btn.on,
+  body.theme-light .chip-btn.on,
+  body.theme-light .mode-seg-btn.on-edu {
+    background: #2563eb !important;
+    color: #ffffff !important;
+  }
+  body.theme-light .chart-overlay-top {
+    background: rgba(248, 250, 252, 0.88);
+    color: #334155;
+  }
+  body.theme-light .pin-overlay {
+    background: rgba(241, 245, 249, 0.98);
+  }
+  body.theme-light .lvl-chip { color: #b45309; }
+  body.theme-light .lvl-chip.hit { color: #047857; }
+  body.theme-light .lvl-chip.no-alert { color: #6d28d9; }
+  .chart-overlay-top {
+    position: absolute; top: 6px; left: 10px;
+    background: rgba(11, 17, 32, 0.8);
+    border-radius: 6px; padding: 2px 7px;
+    font-size: 10px; color: var(--text-muted);
+    display: flex; gap: 8px; pointer-events: none;
+  }
+  .chart-overlay-bot {
+    position: absolute; bottom: 5px; left: 10px;
+    font-size: 9px; color: #64748b; pointer-events: none;
+  }
+
+  /* Forecast Panel */
+  .panel-wrap { padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 9px; }
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    padding: 10px 11px;
+  }
+  .card-title-row {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 6px;
+  }
+  .tiny-label {
+    font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.4px; color: var(--text-muted);
+  }
+  .stake-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .stake-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .stake-input {
+    width: 96px; padding: 7px 10px; border-radius: 10px;
+    background: var(--bg-canvas); border: 1px solid var(--border-strong);
+    color: #fff; font-size: 14px; font-weight: 800; outline: none;
+  }
+  .stake-input:focus { border-color: var(--blue); }
+  .preset-btn {
+    padding: 6px 8px; border-radius: 9px; font-size: 11px; font-weight: 700;
+    background: var(--bg-elevated); color: #93c5fd;
+  }
+  .preset-btn:hover { background: #26385e; }
+
+  .dur-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+  .dur-btn {
+    padding: 7px 4px; border-radius: 10px; font-size: 11.5px; font-weight: 700;
+    background: var(--bg-canvas); color: #cbd5e1; border: 1px solid #1e293b;
+  }
+  .dur-btn.on { background: var(--blue); color: #fff; border-color: #3b82f6; }
+
+  .dir-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .dir-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 10px 6px; border-radius: 14px;
+    background: var(--bg-surface); border: 1.5px solid var(--border);
+    transition: transform 0.1s, border-color 0.15s, background 0.15s;
+  }
+  .dir-btn:active { transform: scale(0.98); }
+  .dir-btn .dir-main { font-size: 12.5px; font-weight: 800; margin-top: 3px; }
+  .dir-btn .dir-sub { font-size: 9.5px; color: var(--text-muted); margin-top: 1px; }
+  .dir-btn.up.on { background: rgba(16, 185, 129, 0.2); border-color: #10b981; color: #6ee7b7; }
+  .dir-btn.cor.on { background: rgba(37, 99, 235, 0.24); border-color: #60a5fa; color: #dbeafe; }
+  .dir-btn.down.on { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fca5a5; }
+
+  .corridor-box {
+    display: none;
+    background: rgba(23, 37, 84, 0.45);
+    border: 1px solid rgba(59, 130, 246, 0.45);
+    border-radius: 14px; padding: 10px;
+  }
+  .corridor-box.show { display: block; }
+  .cor-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; margin: 6px 0; }
+  .cor-cell { background: rgba(11, 17, 32, 0.85); border: 1px solid #1e293b; border-radius: 10px; padding: 6px 4px; }
+  .cor-cell .k { font-size: 9.5px; color: var(--text-muted); }
+  .cor-cell .v { font-size: 11.5px; font-weight: 800; color: #93c5fd; margin-top: 2px; }
+
+  .math-strip {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 0 3px; font-size: 11px; color: var(--text-muted);
+  }
+  .cta-btn {
+    width: 100%; padding: 13px 14px; border-radius: 15px;
+    font-size: 13.5px; font-weight: 800; color: #fff;
+    background: var(--green);
+    box-shadow: 0 8px 22px rgba(16, 185, 129, 0.28);
+    transition: transform 0.1s, opacity 0.15s;
+  }
+  .cta-btn:active:not(:disabled) { transform: scale(0.99); }
+  .cta-btn.down { background: var(--red); box-shadow: 0 8px 22px rgba(239, 68, 68, 0.28); }
+  .cta-btn.cor { background: var(--blue); box-shadow: 0 8px 22px rgba(37, 99, 235, 0.32); }
+  .cta-btn:disabled { background: #1e293b; color: #64748b; box-shadow: none; border: 1px solid #334155; }
+
+  /* Signals, History, Cabinet sections */
+  .view-pad { padding: 12px; display: flex; flex-direction: column; gap: 10px; padding-bottom: 22px; }
+  .info-banner {
+    background: rgba(23, 37, 84, 0.5); border: 1px solid rgba(59, 130, 246, 0.4);
+    border-radius: 14px; padding: 10px 11px; font-size: 11px; color: #cbd5e1;
+  }
+  .info-banner strong { color: #bfdbfe; }
+  .filter-scroll { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; }
+  .sig-card {
+    background: var(--bg-surface); border: 1px solid var(--border);
+    border-radius: 15px; padding: 11px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px; border-radius: 99px; font-size: 10px; font-weight: 800;
+  }
+  .pill-up { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+  .pill-down { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+  .pill-cor { background: rgba(37, 99, 235, 0.22); color: #93c5fd; }
+  .pill-warn { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+  .pill-muted { background: #1e293b; color: #cbd5e1; }
+
+  .open-chart-btn {
+    width: 100%; padding: 8px; border-radius: 11px;
+    background: rgba(37, 99, 235, 0.18); border: 1px solid rgba(59, 130, 246, 0.45);
+    color: #93c5fd; font-size: 11.5px; font-weight: 800;
+  }
+  .open-chart-btn:hover { background: rgba(37, 99, 235, 0.3); }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .kpi-card {
+    background: var(--bg-surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 9px 10px;
+  }
+  .kpi-val { font-size: 16px; font-weight: 900; margin-top: 2px; }
+
+  /* Chat View */
+  .chat-wrap {
+    display: flex; flex-direction: column;
+    height: calc(100vh - 180px); min-height: 460px; max-height: 670px;
+  }
+  .chat-head {
+    padding: 10px 12px; background: #0f172a; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .mgr-sim-bar {
+    display: none; padding: 8px 12px; background: rgba(49, 46, 129, 0.4);
+    border-bottom: 1px solid rgba(99, 102, 241, 0.4);
+  }
+  .mgr-sim-bar.show { display: block; }
+  .chat-list {
+    flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px;
+  }
+  .msg-row { display: flex; }
+  .msg-row.mine { justify-content: flex-end; }
+  .msg-bubble {
+    max-width: 84%; padding: 8px 11px; border-radius: 15px; font-size: 12px; line-height: 1.42;
+  }
+  .msg-row.mine .msg-bubble { background: var(--blue); color: #fff; border-bottom-right-radius: 4px; }
+  .msg-row.other .msg-bubble { background: var(--bg-surface); border: 1px solid var(--border); color: #f1f5f9; border-bottom-left-radius: 4px; }
+  .msg-meta { font-size: 9.5px; margin-top: 4px; text-align: right; opacity: 0.78; }
+  .chat-composer {
+    display: flex; align-items: center; gap: 7px; padding: 9px 10px;
+    background: #0f172a; border-top: 1px solid var(--border);
+  }
+  .chat-input {
+    flex: 1; padding: 9px 11px; border-radius: 12px;
+    background: var(--bg-surface); border: 1px solid var(--border-strong);
+    color: #fff; font-size: 12px; outline: none;
+  }
+  .icon-btn {
+    width: 38px; height: 38px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bg-surface); border: 1px solid var(--border); color: #cbd5e1;
+    flex-shrink: 0;
+  }
+  .icon-btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+
+  /* Bottom Android Navigation */
+  .bottom-nav {
+    position: sticky; bottom: 0; z-index: 20;
+    background: rgba(11, 17, 32, 0.98);
+    border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(5, 1fr);
+    padding: 5px 4px 8px;
+  }
+  .nav-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; padding: 4px 2px; border-radius: 12px; color: var(--text-muted);
+    position: relative;
+  }
+  .nav-btn .ico-pill {
+    width: 44px; height: 26px; border-radius: 99px;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+  .nav-btn.on { color: #60a5fa; }
+  .nav-btn.on .ico-pill { background: rgba(37, 99, 235, 0.22); }
+  .nav-btn span.lbl { font-size: 10px; font-weight: 700; }
+  .nav-badge {
+    position: absolute; top: -2px; right: 4px;
+    min-width: 15px; height: 15px; padding: 0 4px; border-radius: 99px;
+    font-size: 9px; font-weight: 800; color: #fff;
+    display: none; align-items: center; justify-content: center;
+  }
+  .nav-badge.show { display: flex; }
+
+  /* Modals & Toasts */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(2, 6, 23, 0.78);
+    display: none; align-items: flex-end; justify-content: center; padding: 0;
+  }
+  .modal-backdrop.show { display: flex; }
+  @media (min-width: 520px) { .modal-backdrop { align-items: center; padding: 16px; } }
+  .modal-sheet {
+    width: 100%; max-width: 420px; background: #0f172a;
+    border: 1px solid var(--border-strong);
+    border-radius: 20px 20px 0 0; padding: 16px;
+    max-height: 82vh; overflow-y: auto;
+  }
+  @media (min-width: 520px) { .modal-sheet { border-radius: 20px; } }
+
+  .toast-wrap {
+    position: fixed; top: 74px; left: 50%; transform: translateX(-50%);
+    z-index: 60; width: calc(100% - 24px); max-width: 396px;
+    display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+  }
+  .toast {
+    padding: 10px 12px; border-radius: 12px; font-size: 11.5px; font-weight: 700;
+    border: 1px solid #3b82f6; background: rgba(15, 23, 42, 0.96); color: #f8fafc;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  }
+  .toast.ok { border-color: #10b981; background: rgba(6, 78, 59, 0.96); color: #d1fae5; }
+  .toast.err { border-color: #ef4444; background: rgba(127, 29, 29, 0.96); color: #fee2e2; }
+
+  .json-pre {
+    background: #0b1120; border: 1px solid #1e293b; border-radius: 10px;
+    padding: 8px; font-size: 9.5px; color: #94a3b8; overflow-x: auto; max-height: 150px;
+    margin: 6px 0 0; white-space: pre-wrap;
+  }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .btn-sec {
+    padding: 9px 10px; border-radius: 11px; font-size: 11.5px; font-weight: 700;
+    background: var(--bg-elevated); border: 1px solid var(--border-strong); color: #e2e8f0;
+  }
+  .btn-sec:hover { background: #24355a; }
+  .btn-sec.on-warn { background: rgba(245, 158, 11, 0.22); border-color: #f59e0b; color: #fde68a; }
+  .btn-sec.on-err { background: rgba(239, 68, 68, 0.22); border-color: #ef4444; color: #fecaca; }
+  .btn-sec.indigo { background: rgba(79, 70, 229, 0.25); border-color: rgba(129, 140, 248, 0.55); color: #c7d2fe; }
+
+  /* Mode Switcher (Учебный / Реальный-заглушка) */
+  .edu-strip.real-stub {
+    background: #1e293b;
+    border-bottom-color: #334155;
+    color: #cbd5e1;
+  }
+  .mode-seg {
+    display: inline-flex; align-items: center; gap: 2px;
+    background: rgba(11, 17, 32, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 9px;
+    padding: 2px;
+  }
+  .mode-seg.full { display: grid; grid-template-columns: 1fr 1fr; width: 100%; padding: 3px; border-radius: 11px; }
+  .mode-seg-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    padding: 3px 8px; border-radius: 7px;
+    font-size: 10px; font-weight: 700; color: #94a3b8;
+    transition: background 0.15s, color 0.15s;
+    white-space: nowrap;
+  }
+  .mode-seg.full .mode-seg-btn { padding: 7px 10px; font-size: 11.5px; border-radius: 8px; }
+  .mode-seg-btn:hover { color: #e2e8f0; }
+  .mode-seg-btn.on-edu { background: #2563eb; color: #fff; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35); }
+  .mode-seg-btn.on-real { background: #334155; color: #e2e8f0; border: 1px solid #475569; }
+  .mode-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .mode-dot.edu { background: #93c5fd; }
+  .mode-dot.real { background: #94a3b8; }
+
+  /* Header Menu Button */
+  .menu-toggle-btn {
+    width: 34px; height: 34px; border-radius: 11px; flex-shrink: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    color: #e2e8f0;
+  }
+  .menu-toggle-btn:hover { background: var(--bg-elevated); }
+  .menu-toggle-btn.active { border-color: var(--blue); color: #93c5fd; background: rgba(37, 99, 235, 0.16); }
+
+  /* Slide-out Android Navigation Drawer */
+  .drawer-backdrop {
+    position: absolute; inset: 0; z-index: 45;
+    background: rgba(2, 6, 23, 0.72);
+    display: none;
+  }
+  .drawer-backdrop.open { display: block; }
+  .drawer-panel {
+    position: absolute; top: 0; bottom: 0; left: 0;
+    width: 286px; max-width: 86%;
+    background: #0f172a;
+    border-right: 1px solid var(--border-strong);
+    box-shadow: 16px 0 40px rgba(0, 0, 0, 0.65);
+    display: flex; flex-direction: column;
+    overflow-y: auto;
+    padding: 14px 12px 16px;
+    gap: 12px;
+  }
+  .drawer-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  .drawer-section-lbl {
+    font-size: 10px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: 0.5px; color: #64748b; margin-bottom: 6px;
+  }
+  .drawer-nav { display: flex; flex-direction: column; gap: 4px; }
+  .drawer-nav-btn {
+    width: 100%; display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 10px; border-radius: 11px;
+    font-size: 12.5px; font-weight: 700; color: #cbd5e1;
+    background: transparent; border: 1px solid transparent;
+    text-align: left;
+  }
+  .drawer-nav-btn:hover { background: var(--bg-surface); }
+  .drawer-nav-btn.on {
+    background: rgba(37, 99, 235, 0.18);
+    border-color: rgba(59, 130, 246, 0.45);
+    color: #fff;
+  }
+  .drawer-nav-left { display: flex; align-items: center; gap: 9px; }
+  .drawer-badge {
+    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px;
+    font-size: 10px; font-weight: 800; color: #fff;
+    display: none; align-items: center; justify-content: center;
+  }
+  .drawer-badge.show { display: inline-flex; }
+  .bottom-nav.hidden-nav { display: none; }
+
+  /* Quick Favorites Watchlist Strip */
+  .watchlist-strip {
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 12px 7px; overflow-x: auto;
+  }
+  .watchlist-strip.hidden { display: none; }
+  .wl-pill {
+    display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+    padding: 4px 8px; border-radius: 9px;
+    background: var(--bg-surface); border: 1px solid var(--border);
+    font-size: 10.5px; color: #cbd5e1;
+  }
+  .wl-pill.on { background: rgba(37, 99, 235, 0.2); border-color: #3b82f6; color: #fff; }
+
+  /* Chart RSI & Crosshair Enhancements */
+  .chip-btn.rsi-on { background: rgba(167, 139, 250, 0.2); color: #c4b5fd; border-color: rgba(167, 139, 250, 0.45); }
+  .chart-box.with-rsi { height: 294px; }
+  .chart-overlay-top { right: 66px; justify-content: space-between; align-items: center; }
+  .pulse-pill {
+    font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 6px;
+    border: 1px solid #334155; background: #1e293b; color: #cbd5e1;
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .pulse-pill.up { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.4); color: #6ee7b7; }
+  .pulse-pill.down { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+  .pulse-pill.warn { background: rgba(245,158,11,0.18); border-color: rgba(245,158,11,0.45); color: #fde68a; }
+  .pulse-pill.cool { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #7dd3fc; }
+
+  /* History Sub-tabs & Setting Rows */
+  .subtab-bar {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    background: var(--bg-surface); border: 1px solid var(--border);
+    padding: 3px; border-radius: 12px;
+  }
+  .subtab-btn {
+    padding: 6px 4px; border-radius: 9px; font-size: 11px; font-weight: 700; color: var(--text-muted);
+  }
+  .subtab-btn.on { background: var(--blue); color: #fff; }
+  .toggle-row {
+    width: 100%; display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 10px; border-radius: 11px;
+    background: var(--bg-canvas); border: 1px solid #1e293b;
+    font-size: 11.5px; font-weight: 700; color: #e2e8f0;
+  }
+  .toggle-row:hover { border-color: #334669; }
+  .risk-banner {
+    display: none; background: rgba(120, 53, 15, 0.45); border: 1px solid rgba(245, 158, 11, 0.5);
+    border-radius: 13px; padding: 8px 10px; font-size: 11px; color: #fde68a; line-height: 1.4;
+  }
+  .risk-banner.show { display: block; }
+  .search-inp {
+    width: 100%; padding: 8px 11px; border-radius: 11px;
+    background: var(--bg-surface); border: 1px solid var(--border-strong);
+    color: #fff; font-size: 12px; outline: none; margin-bottom: 8px;
+  }
+  .search-inp:focus { border-color: var(--blue); }
+  .star-btn {
+    padding: 5px 6px; font-size: 15px; line-height: 1; color: #475569; flex-shrink: 0;
+  }
+  .star-btn.fav { color: #f59e0b; }
+  .risk-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+</style>
+</head>
+<body>
+
+<div class="page-wrap">
+  <div class="desktop-bar">
+    <div><span class="dot"></span><strong>Опция</strong> · Интерактивный Android-прототип (HTML, автономный)</div>
+    <button class="frame-btn" id="toggleFrameBtn" type="button">На весь экран</button>
+  </div>
+
+  <div class="app-shell" id="appShell">
+    <!-- TOP BAR -->
+    <header class="top-bar">
+      <div class="edu-strip" id="topModeStrip">
+        <div class="mode-seg" role="group" aria-label="Режим работы">
+          <button type="button" class="mode-seg-btn on-edu" data-app-mode="EDUCATIONAL">
+            <span class="mode-dot edu"></span>Учебный
+          </button>
+          <button type="button" class="mode-seg-btn" data-app-mode="REAL_STUB">
+            <span class="mode-dot real"></span>Реальный
+          </button>
+        </div>
+        <span class="feed-chip" id="feedChip">Прототип · 1 тик/с</span>
+      </div>
+
+      <div class="header-row">
+        <div class="brand-left">
+          <button type="button" class="menu-toggle-btn" id="menuToggleBtn" title="Открыть меню" aria-label="Открыть меню">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="logo-box">О</div>
+          <button type="button" class="inst-btn" id="openInstPicker">
+            <div>
+              <div class="inst-sym">
+                <span id="hdrSymbol">EUR/USD</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
+              </div>
+              <div class="inst-price-row tabular mono">
+                <span id="hdrPrice" style="font-weight:700;color:#e2e8f0;">1.09260</span>
+                <span id="hdrChg" style="font-weight:700;color:#10b981;">+0.04%</span>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <div class="bal-box tabular">
+          <div class="bal-lbl" id="hdrBalLabel">Опция · Баланс</div>
+          <div class="bal-val" id="hdrBalance">10 000 б.</div>
+          <div class="bal-locked" id="hdrLocked" style="display:none;">В игре: 0 б.</div>
+        </div>
+      </div>
+
+      <!-- Quick 1-Tap Favorites Watchlist Strip -->
+      <div class="watchlist-strip" id="watchlistStrip"></div>
+
+      <div class="sys-banner muted" id="bannerRealStub">Реальный режим (заглушка) — ничего не делает. Переключитесь на «Учебный» для работы с баллами.</div>
+      <div class="sys-banner err" id="bannerOffline">Нет сети (симуляция QA). Новые прогнозы отключены.</div>
+      <div class="sys-banner err" id="bannerBlocked">Аккаунт заблокирован руководителем (тест Manager API).</div>
+      <div class="sys-banner warn" id="bannerStale">Котировки задерживаются (&gt; 2 с). Кнопка прогноза отключена.</div>
+      <div class="sys-banner muted" id="bannerClosed">Рынок закрыт (выходные / вне сессии). Прогнозы недоступны.</div>
+    </header>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+      <!-- TAB 1: CHART + FORECAST PANEL -->
+      <section class="tab-pane active" id="tab-chart">
+        <div class="active-strip hidden" id="activeStrip">
+          <div class="active-head">
+            <span id="activeTitle">Активные прогнозы (0)</span>
+            <span style="color:#64748b;font-weight:600;text-transform:none;">Серверный расчёт</span>
+          </div>
+          <div id="activeList"></div>
+        </div>
+
+        <div class="chart-toolbar">
+          <div class="btn-group" id="tfGroup">
+            <button type="button" class="chip-btn" data-tf="15s">15с</button>
+            <button type="button" class="chip-btn on" data-tf="1m">1м</button>
+            <button type="button" class="chip-btn" data-tf="5m">5м</button>
+            <button type="button" class="chip-btn" data-tf="15m">15м</button>
+            <button type="button" class="chip-btn" data-tf="1h">1ч</button>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="chip-btn on" id="chartTypeBtn">Свечи</button>
+            <button type="button" class="chip-btn ema-on" id="emaToggleBtn">EMA</button>
+            <button type="button" class="chip-btn" id="bbToggleBtn">BB</button>
+            <button type="button" class="chip-btn rsi-on" id="rsiToggleBtn">RSI</button>
+            <button type="button" class="chip-btn" id="lvlToggleBtn" title="Горизонтальный уровень и ценовой алерт">🔔</button>
+            <button type="button" class="chip-btn" id="zoomOutBtn" title="Отдалить (или свести 2 пальца)">−</button>
+            <button type="button" class="chip-btn" id="zoomInBtn" title="Приблизить (или развести 2 пальца)">+</button>
+            <button type="button" class="chip-btn" id="zoomResetBtn" title="Сбросить масштаб и сдвиг">⟲</button>
+          </div>
+        </div>
+
+        <div class="levels-bar" id="levelsBar">
+          <form class="levels-form" id="levelForm">
+            <input type="number" step="any" id="levelPriceInput" class="lvl-input mono tabular" placeholder="Цена уровня" />
+            <button type="button" class="chip-btn lvl-on" id="levelAlertOptBtn">🔔 Алерт</button>
+            <button type="submit" class="chip-btn on">+ Линия</button>
+          </form>
+          <div class="lvl-chips" id="levelChipsWrap"></div>
+        </div>
+
+        <div class="chart-box with-rsi" id="chartBox">
+          <canvas id="priceCanvas"></canvas>
+          <div class="chart-overlay-top tabular mono">
+            <span id="ovOhlc">Bid <strong id="ovBid" style="color:#e2e8f0;">1.09259</strong> · Ask <strong id="ovAsk" style="color:#e2e8f0;">1.09261</strong></span>
+            <span class="pulse-pill" id="techPulsePill">RSI — · Флэт</span>
+          </div>
+          <div class="chart-overlay-bot" id="ovSource">
+            Опция · Масштаб 2 пальцами (Pinch-to-Zoom) + сдвиг + уровни 🔔 · 10 пар
+          </div>
+        </div>
+
+        <div class="panel-wrap">
+          <div class="risk-banner" id="riskLimitBanner"></div>
+          <!-- Stake Card -->
+          <div class="card">
+            <div class="stake-row">
+              <div>
+                <div class="tiny-label" style="margin-bottom:5px;">Сумма прогноза (виртуальные баллы)</div>
+                <div class="stake-left">
+                  <input type="number" id="stakeInput" class="stake-input tabular" value="500" min="10" max="100000" step="10" />
+                  <button type="button" class="preset-btn" data-pct="0.01">1%</button>
+                  <button type="button" class="preset-btn" data-pct="0.05">5%</button>
+                  <button type="button" class="preset-btn" data-pct="0.10">10%</button>
+                </div>
+              </div>
+              <div style="text-align:right;" class="tabular">
+                <div style="font-size:10px;color:#94a3b8;">Коэфф. k</div>
+                <div style="font-size:15px;font-weight:900;color:#10b981;">×1.80</div>
+                <div id="profitPreview" style="font-size:10.5px;color:#94a3b8;">+400 б.</div>
+              </div>
+            </div>
+            <div id="stakeWarn" style="display:none;margin-top:6px;font-size:11px;color:#f87171;">
+              Недостаточно виртуальных баллов. Можно сбросить до 10 000 б. в Кабинете.
+            </div>
+          </div>
+
+          <!-- Durations Card (30s to 6h) -->
+          <div class="card">
+            <div class="card-title-row">
+              <span class="tiny-label">Временной интервал (от 30 с до 6 ч)</span>
+              <span id="durLabel" style="font-size:11px;font-weight:800;color:#93c5fd;">30 сек</span>
+            </div>
+            <div class="dur-grid" id="durGrid"></div>
+          </div>
+
+          <!-- 3 Directions -->
+          <div class="dir-grid">
+            <button type="button" class="dir-btn up on" data-dir="HIGHER">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.5"><path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>
+              <span class="dir-main">Выше</span>
+              <span class="dir-sub">P &gt; P₀</span>
+            </button>
+            <button type="button" class="dir-btn cor" data-dir="CORRIDOR">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2.5"><path d="M18 8l4 4-4 4"/><path d="M6 8l-4 4 4 4"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+              <span class="dir-main">Коридор</span>
+              <span class="dir-sub">L ≤ P ≤ U</span>
+            </button>
+            <button type="button" class="dir-btn down" data-dir="LOWER">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.5"><path d="M22 17l-8.5-8.5-5 5L2 7"/><path d="M16 17h6v-6"/></svg>
+              <span class="dir-main">Ниже</span>
+              <span class="dir-sub">P &lt; P₀</span>
+            </button>
+          </div>
+
+          <!-- Corridor Quote Lock Box -->
+          <div class="corridor-box" id="corridorBox">
+            <div class="card-title-row" style="margin-bottom:4px;">
+              <span style="font-size:11px;font-weight:800;color:#bfdbfe;">Границы коридора (EWMA · п. 2.4 ТЗ)</span>
+              <button type="button" id="refreshCorBtn" style="font-size:10.5px;font-weight:700;color:#93c5fd;">↻ Обновить</button>
+            </div>
+            <div class="cor-grid tabular mono">
+              <div class="cor-cell"><div class="k">Нижняя L</div><div class="v" id="corL">—</div></div>
+              <div class="cor-cell"><div class="k">Полуширина</div><div class="v" id="corHalf" style="color:#fff;">—</div></div>
+              <div class="cor-cell"><div class="k">Верхняя U</div><div class="v" id="corU">—</div></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;" class="tabular">
+              <span id="corMeta">σ_T = 0.015% · q = 0.6745</span>
+              <span id="corTtl" style="color:#93c5fd;font-weight:700;">3.0 с</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="corBar" style="width:100%;background:#3b82f6;"></div></div>
+          </div>
+
+          <!-- Math Transparency Strip -->
+          <div class="math-strip tabular">
+            <span>Возможный возврат: <strong id="returnPreview" style="color:#10b981;">900 б.</strong></span>
+            <span>Безубыточность <strong style="color:#fcd34d;">pₘᵢₙ = 55,6%</strong></span>
+          </div>
+
+          <button type="button" class="cta-btn" id="submitBtn">Сделать прогноз · Выше (500 б.)</button>
+          <div style="text-align:center;font-size:10px;color:#64748b;" class="tabular" id="tickFooter">
+            Цена входа и расчёт определяются сервером · Тик #100001
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SIGNALS -->
+      <section class="tab-pane" id="tab-signals">
+        <div class="view-pad">
+          <div class="info-banner">
+            <strong>Бесплатные алгоритмические сигналы (закрытые свечи, без перерисовки)</strong> — учебная
+            подсказка индикаторов (EMA 9/21 + RSI 14, Bollinger 20/2 + RSI, Флэт BB Width + ATR). Не гарантирует
+            исход. При выборке меньше 50 наблюдений процент не показывается.
+          </div>
+          <div class="filter-scroll" id="sigSymFilters"></div>
+          <div id="signalsList" style="display:flex;flex-direction:column;gap:9px;"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: HISTORY -->
+      <section class="tab-pane" id="tab-history">
+        <div class="view-pad">
+          <div class="kpi-grid tabular">
+            <div class="kpi-card">
+              <div style="font-size:10px;color:#94a3b8;">Прогнозов</div>
+              <div class="kpi-val" id="kpiTotal">0</div>
+              <div id="kpiWL" style="font-size:10px;color:#64748b;">+0 / −0</div>
+            </div>
+            <div class="kpi-card">
+              <div style="font-size:10px;color:#94a3b8;">Доля верных</div>
+              <div class="kpi-val" id="kpiWr">—</div>
+              <div style="font-size:10px;color:#64748b;">Порог: 55,6%</div>
+            </div>
+            <div class="kpi-card">
+              <div style="font-size:10px;color:#94a3b8;">Итог баллов</div>
+              <div class="kpi-val" id="kpiNet">0</div>
+              <div style="font-size:10px;color:#64748b;">Виртуальные б.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span style="font-size:11.5px;font-weight:800;">Кривая виртуального баланса</span>
+              <button type="button" class="frame-btn" id="exportCsvBtn">↓ Экспорт CSV</button>
+            </div>
+            <svg id="equitySvg" viewBox="0 0 340 68" style="width:100%;height:68px;display:block;"></svg>
+          </div>
+
+          <div class="subtab-bar" id="histSubTabs">
+            <button type="button" class="subtab-btn on" data-hist-tab="list">Сделки</button>
+            <button type="button" class="subtab-btn" data-hist-tab="analytics">Аналитика</button>
+            <button type="button" class="subtab-btn" data-hist-tab="ledger">Журнал (Ledger)</button>
+          </div>
+
+          <div id="histListPane" style="display:flex;flex-direction:column;gap:8px;">
+            <div class="filter-scroll" id="histStatusFilters"></div>
+            <div class="filter-scroll" id="histDirFilters"></div>
+            <div id="historyList" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+
+          <div id="histAnalyticsPane" style="display:none;flex-direction:column;gap:9px;"></div>
+          <div id="histLedgerPane" style="display:none;flex-direction:column;gap:7px;"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: CHAT -->
+      <section class="tab-pane" id="tab-chat">
+        <div class="chat-wrap">
+          <div class="chat-head">
+            <div>
+              <div style="font-size:12.5px;font-weight:800;color:#fff;">Руководитель проекта «Опция»</div>
+              <div style="font-size:10.5px;color:#94a3b8;">Прямой чат · через сервер (Этап 1 ↔ Этап 2)</div>
+            </div>
+            <button type="button" class="frame-btn" id="toggleMgrSimBtn" style="border-color:#4f46e5;color:#c7d2fe;">
+              Тест Прил. №2
+            </button>
+          </div>
+
+          <div class="mgr-sim-bar" id="mgrSimBar">
+            <div style="font-size:10px;font-weight:700;color:#c7d2fe;margin-bottom:5px;">
+              Имитация ответа из Приложения №2 (<span class="mono">POST /api/v1/manager/chats/messages</span>):
+            </div>
+            <div style="display:flex;gap:6px;">
+              <input type="text" id="mgrReplyInput" class="chat-input" placeholder="Ответ от лица руководителя…" />
+              <button type="button" id="mgrReplySend" class="btn-sec indigo">Ответить</button>
+            </div>
+          </div>
+
+          <div class="chat-list" id="chatList"></div>
+
+          <div id="pendingAttRow" style="display:none;padding:6px 12px;background:#131c31;border-top:1px solid #23314d;justify-content:space-between;align-items:center;font-size:11px;color:#cbd5e1;">
+            <span id="pendingAttLabel">Фото готово (EXIF удалён)</span>
+            <button type="button" id="clearAttBtn" style="color:#f87171;font-weight:700;">Удалить</button>
+          </div>
+
+          <form class="chat-composer" id="chatForm">
+            <input type="file" id="chatFileInput" accept="image/jpeg,image/png,image/webp" style="display:none;" />
+            <button type="button" class="icon-btn" id="chatAttachBtn" title="Прикрепить фото (JPG/PNG/WebP до 5 МБ)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg>
+            </button>
+            <input type="text" id="chatInput" class="chat-input" placeholder="Написать руководителю…" />
+            <button type="submit" class="icon-btn primary" title="Отправить">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 5: CABINET -->
+      <section class="tab-pane" id="tab-cabinet">
+        <div class="view-pad">
+          <div class="card">
+            <div class="card-title-row">
+              <span style="font-size:12px;font-weight:800;">Режим работы</span>
+              <span class="pill pill-cor" id="cabModeBadge">Учебный</span>
+            </div>
+            <div class="mode-seg full" style="margin-bottom:6px;">
+              <button type="button" class="mode-seg-btn on-edu" data-app-mode="EDUCATIONAL">
+                <span class="mode-dot edu"></span>Учебный режим
+              </button>
+              <button type="button" class="mode-seg-btn" data-app-mode="REAL_STUB">
+                <span class="mode-dot real"></span>Реальный режим
+              </button>
+            </div>
+            <div id="cabModeHint" style="font-size:10.5px;color:#94a3b8;margin-bottom:10px;">
+              Активен учебный режим на виртуальных баллах.
+            </div>
+            <div style="border-top:1px solid #23314d;padding-top:9px;">
+              <div class="tiny-label" style="margin-bottom:6px;">Переключатель меню (навигация)</div>
+              <div class="mode-seg full">
+                <button type="button" class="mode-seg-btn on-edu" data-menu-layout="bottom">Нижнее меню</button>
+                <button type="button" class="mode-seg-btn" data-menu-layout="drawer">Только боковое (☰)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:12px;font-weight:800;margin-bottom:8px;">Настройки тренажёра и риск-контроль</div>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:9px;">
+              <button type="button" class="toggle-row" data-toggle-setting="sound">
+                <span>🔊 Звуки исходов и чата</span>
+                <span class="set-val-sound" style="color:#10b981;">ВКЛ</span>
+              </button>
+              <button type="button" class="toggle-row" data-toggle-setting="confirm">
+                <span>🛡 Окно подтверждения прогноза</span>
+                <span class="set-val-confirm" style="color:#64748b;">1-тап</span>
+              </button>
+              <button type="button" class="toggle-row" data-toggle-setting="watchlist">
+                <span>★ Быстрая лента избранных пар</span>
+                <span class="set-val-watchlist" style="color:#f59e0b;">Показана</span>
+              </button>
+              <button type="button" class="toggle-row" data-toggle-theme="1">
+                <span>🌓 Тема оформления</span>
+                <span class="set-val-theme" style="color:#93c5fd;">Тёмная</span>
+              </button>
+              <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;cursor:default;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span>🔒 PIN-код (4 цифры)</span>
+                  <span class="set-val-pin" style="color:#64748b;">Не задан</span>
+                </div>
+                <div style="display:flex;gap:6px;" id="cabPinActions">
+                  <button type="button" class="btn-sec" id="cabPinSetupBtn" style="flex:1;padding:6px;font-size:11px;">Задать PIN</button>
+                  <button type="button" class="btn-sec" id="cabPinLockBtn" style="flex:1;padding:6px;font-size:11px;display:none;">Заблокировать</button>
+                  <button type="button" class="btn-sec" id="cabPinClearBtn" style="padding:6px 10px;font-size:11px;color:#fca5a5;display:none;">Снять</button>
+                </div>
+              </div>
+              <button type="button" class="btn-sec indigo" data-open-edu="1" style="width:100%;margin-top:2px;">
+                🎓 Открыть обучение и калькулятор EV
+              </button>
+            </div>
+            <div style="border-top:1px solid #23314d;padding-top:8px;">
+              <div class="tiny-label" style="margin-bottom:6px;">Учебный дневной стоп-лимит (предупреждение о паузе)</div>
+              <div class="risk-grid" id="riskLimitGrid">
+                <button type="button" class="btn-sec" data-risk-limit="0" style="padding:6px 4px;font-size:10.5px;">Выкл</button>
+                <button type="button" class="btn-sec" data-risk-limit="1000" style="padding:6px 4px;font-size:10.5px;">−1 000</button>
+                <button type="button" class="btn-sec on-warn" data-risk-limit="2000" style="padding:6px 4px;font-size:10.5px;">−2 000</button>
+                <button type="button" class="btn-sec" data-risk-limit="5000" style="padding:6px 4px;font-size:10.5px;">−5 000</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+              <div>
+                <div style="font-size:14px;font-weight:800;">Игорь (Учебный профиль)</div>
+                <div style="font-size:11px;color:#94a3b8;">igor@opciya.local · <span class="mono">usr-demo-001</span></div>
+              </div>
+              <span class="pill pill-up" id="cabStatusPill">Активен</span>
+            </div>
+
+            <div style="background:#0b1120;border:1px solid #1e293b;border-radius:12px;padding:10px;margin-bottom:10px;" class="tabular">
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#94a3b8;">
+                <span>Виртуальный баланс</span>
+                <span style="color:#93c5fd;font-weight:700;">Учебные баллы · не деньги</span>
+              </div>
+              <div id="cabBalance" style="font-size:21px;font-weight:900;margin:4px 0;">10 000 б.</div>
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#64748b;border-top:1px solid #1e293b;padding-top:6px;">
+                <span id="cabLocked">В активных: 0 б.</span>
+                <span id="cabLedgerCount">Операций в ledger: 1</span>
+              </div>
+            </div>
+
+            <button type="button" class="btn-sec" id="resetBalBtn" style="width:100%;">
+              ↻ Сбросить баланс до 10 000 б. (история сохраняется)
+            </button>
+          </div>
+
+          <div class="card">
+            <div style="font-size:12px;font-weight:800;color:#fcd34d;margin-bottom:4px;">
+              Правовой режим (244-ФЗ · Учебный тренажёр)
+            </div>
+            <div style="font-size:11px;color:#94a3b8;line-height:1.45;">
+              Пополнение через МИР / СБП, вывод средств и реальные денежные ставки исключены из проекта.
+              Виртуальные баллы нельзя купить или обменять на деньги. Руководитель видит профиль, баланс,
+              историю и чат, но технически не может менять котировки или исходы.
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:12px;font-weight:800;margin-bottom:6px;">QA-проверка состояний блокировки (п. 6.3 ТЗ)</div>
+            <div class="grid-2">
+              <button type="button" class="btn-sec" id="qaStaleBtn">Задержка &gt; 2с</button>
+              <button type="button" class="btn-sec" id="qaClosedBtn">Рынок закрыт</button>
+              <button type="button" class="btn-sec" id="qaOfflineBtn">Нет сети</button>
+              <button type="button" class="btn-sec" id="qaBlockBtn">Блокировка ЛК</button>
+            </div>
+          </div>
+
+          <div class="card" style="border-color:rgba(99,102,241,0.45);">
+            <div class="card-title-row">
+              <span style="font-size:12px;font-weight:800;color:#c7d2fe;">Контракт для Приложения №2 (Этап 2)</span>
+              <span class="pill pill-cor">Manager API</span>
+            </div>
+            <div style="font-size:11px;color:#94a3b8;margin-bottom:8px;">
+              Живой снимок данных, который получает ваше управляющее приложение по маршруту
+              <span class="mono">/api/v1/manager/users/usr-demo-001/overview</span> (только чтение + сверка ledger):
+            </div>
+            <button type="button" class="btn-sec indigo" id="inspectMgrBtn" style="width:100%;">
+              Обновить JSON-сверку Manager API
+            </button>
+            <pre class="json-pre mono" id="mgrJsonPre"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM ANDROID NAVIGATION -->
+    <nav class="bottom-nav" id="bottomNav">
+      <button type="button" class="nav-btn on" data-tab="chart">
+        <div class="ico-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5v4"/><rect x="7" y="9" width="4" height="6" rx="1"/><path d="M9 15v4"/><path d="M17 3v2"/><rect x="15" y="5" width="4" height="8" rx="1"/><path d="M17 13v6"/><path d="M3 3v18h18"/></svg>
+          <span class="nav-badge" id="badgeActive" style="background:#2563eb;">0</span>
+        </div>
+        <span class="lbl">График</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="signals">
+        <div class="ico-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span class="nav-badge show" id="badgeSignals" style="background:#f59e0b;">4</span>
+        </div>
+        <span class="lbl">Сигналы</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="history">
+        <div class="ico-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+        </div>
+        <span class="lbl">История</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="chat">
+        <div class="ico-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span class="nav-badge show" id="badgeChat" style="background:#10b981;">1</span>
+        </div>
+        <span class="lbl">Чат</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="cabinet">
+        <div class="ico-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </div>
+        <span class="lbl">Кабинет</span>
+      </button>
+    </nav>
+
+    <!-- ANDROID SLIDE-OUT MENU DRAWER -->
+    <div class="drawer-backdrop" id="drawerBackdrop">
+      <aside class="drawer-panel" aria-label="Главное меню">
+        <div class="drawer-head">
+          <div style="display:flex;align-items:center;gap:9px;">
+            <div class="logo-box" style="width:32px;height:32px;font-size:15px;">О</div>
+            <div>
+              <div style="font-size:13.5px;font-weight:800;color:#fff;">Меню · Опция</div>
+              <div style="font-size:10px;color:#94a3b8;">Android-навигация</div>
+            </div>
+          </div>
+          <button type="button" id="closeDrawerBtn" class="menu-toggle-btn" style="width:30px;height:30px;" title="Закрыть меню">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <!-- Mode Switcher inside Menu -->
+        <div class="card" style="padding:10px;">
+          <div class="drawer-section-lbl" style="margin-bottom:6px;">Режим работы</div>
+          <div class="mode-seg full">
+            <button type="button" class="mode-seg-btn on-edu" data-app-mode="EDUCATIONAL">
+              <span class="mode-dot edu"></span>Учебный
+            </button>
+            <button type="button" class="mode-seg-btn" data-app-mode="REAL_STUB">
+              <span class="mode-dot real"></span>Реальный
+            </button>
+          </div>
+          <div id="drawerModeHint" style="font-size:10.5px;color:#94a3b8;margin-top:6px;line-height:1.35;">
+            Учебный режим · виртуальные баллы (10 000 б.)
+          </div>
+        </div>
+
+        <!-- Navigation Links -->
+        <div>
+          <div class="drawer-section-lbl">Разделы</div>
+          <div class="drawer-nav">
+            <button type="button" class="drawer-nav-btn on" data-drawer-tab="chart">
+              <span class="drawer-nav-left">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5v4"/><rect x="7" y="9" width="4" height="6" rx="1"/><path d="M9 15v4"/><path d="M17 3v2"/><rect x="15" y="5" width="4" height="8" rx="1"/><path d="M17 13v6"/><path d="M3 3v18h18"/></svg>
+                График и прогноз
+              </span>
+              <span class="drawer-badge" id="drawerBadgeActive" style="background:#2563eb;">0</span>
+            </button>
+            <button type="button" class="drawer-nav-btn" data-drawer-tab="signals">
+              <span class="drawer-nav-left">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                Сигналы
+              </span>
+              <span class="drawer-badge show" id="drawerBadgeSignals" style="background:#f59e0b;">4</span>
+            </button>
+            <button type="button" class="drawer-nav-btn" data-drawer-tab="history">
+              <span class="drawer-nav-left">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                История прогнозов
+              </span>
+            </button>
+            <button type="button" class="drawer-nav-btn" data-drawer-tab="chat">
+              <span class="drawer-nav-left">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                Чат с руководителем
+              </span>
+              <span class="drawer-badge show" id="drawerBadgeChat" style="background:#10b981;">1</span>
+            </button>
+            <button type="button" class="drawer-nav-btn" data-drawer-tab="cabinet">
+              <span class="drawer-nav-left">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                Кабинет и QA
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Android Settings inside Drawer -->
+        <div class="card" style="padding:10px;display:flex;flex-direction:column;gap:5px;">
+          <div class="drawer-section-lbl" style="margin-bottom:2px;">Быстрые настройки</div>
+          <button type="button" class="toggle-row" data-toggle-setting="sound" style="padding:6px 8px;font-size:11px;">
+            <span>🔊 Звук</span>
+            <span class="set-val-sound" style="color:#10b981;">ВКЛ</span>
+          </button>
+          <button type="button" class="toggle-row" data-toggle-setting="confirm" style="padding:6px 8px;font-size:11px;">
+            <span>🛡 Подтверждение</span>
+            <span class="set-val-confirm" style="color:#64748b;">1-тап</span>
+          </button>
+          <button type="button" class="toggle-row" data-toggle-setting="watchlist" style="padding:6px 8px;font-size:11px;">
+            <span>★ Лента пар</span>
+            <span class="set-val-watchlist" style="color:#f59e0b;">ВКЛ</span>
+          </button>
+          <button type="button" class="toggle-row" data-toggle-theme="1" style="padding:6px 8px;font-size:11px;">
+            <span>🌓 Тема</span>
+            <span class="set-val-theme" style="color:#93c5fd;">Тёмная</span>
+          </button>
+          <button type="button" class="toggle-row" id="drawerPinBtn" style="padding:6px 8px;font-size:11px;">
+            <span>🔒 PIN-блокировка</span>
+            <span class="set-val-pin" style="color:#64748b;">Нет</span>
+          </button>
+          <button type="button" class="btn-sec indigo" data-open-edu="1" style="width:100%;margin-top:3px;padding:7px;font-size:11px;">
+            🎓 Обучение и EV
+          </button>
+        </div>
+
+        <!-- Menu Layout Switcher -->
+        <div class="card" style="padding:10px;margin-top:auto;">
+          <div class="drawer-section-lbl" style="margin-bottom:6px;">Переключатель меню</div>
+          <div class="mode-seg full">
+            <button type="button" class="mode-seg-btn on-edu" data-menu-layout="bottom">Нижнее</button>
+            <button type="button" class="mode-seg-btn" data-menu-layout="drawer">Только ☰</button>
+          </div>
+          <div style="font-size:10px;color:#64748b;margin-top:5px;">
+            Скрывает или показывает нижнюю панель вкладок Android.
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- Instrument Picker Modal -->
+<div class="modal-backdrop" id="instModal">
+  <div class="modal-sheet">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div>
+        <div style="font-size:14px;font-weight:800;">Инструменты (10 пар)</div>
+        <div style="font-size:11px;color:#94a3b8;">Валютные пары · Металлы · 24/7 · Избранное ★</div>
+      </div>
+      <button type="button" id="closeInstModal" style="color:#94a3b8;font-size:12px;font-weight:700;">Закрыть</button>
+    </div>
+    <input type="text" id="instSearchInp" class="search-inp" placeholder="Поиск пары (EUR, XAU, BTC…)" />
+    <div class="filter-scroll" id="instCatFilters" style="margin-bottom:8px;"></div>
+    <div id="instPickerList" style="display:flex;flex-direction:column;gap:7px;"></div>
+  </div>
+</div>
+
+<!-- Optional Forecast Confirmation Sheet -->
+<div class="modal-backdrop" id="confirmModal">
+  <div class="modal-sheet">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div>
+        <div style="font-size:14px;font-weight:800;">Подтверждение прогноза</div>
+        <div style="font-size:11px;color:#94a3b8;">Защита от случайного нажатия (настраивается в меню)</div>
+      </div>
+      <button type="button" id="closeConfirmModal" style="color:#94a3b8;font-size:12px;font-weight:700;">Отмена</button>
+    </div>
+    <div id="confirmBody" style="background:#131c31;border-radius:12px;padding:11px;font-size:12px;display:flex;flex-direction:column;gap:6px;margin-bottom:10px;" class="tabular"></div>
+    <div class="grid-2">
+      <button type="button" class="btn-sec" id="cancelConfirmBtn">Отмена</button>
+      <button type="button" class="cta-btn" id="okConfirmBtn" style="padding:10px;font-size:12.5px;">Подтвердить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settlement Audit Modal -->
+<div class="modal-backdrop" id="auditModal">
+  <div class="modal-sheet">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <div style="font-size:14px;font-weight:800;" id="auditTitle">Карточка расчёта</div>
+      <button type="button" id="closeAuditModal" style="color:#94a3b8;font-size:12px;font-weight:700;">Закрыть</button>
+    </div>
+    <div id="auditBody" style="background:#131c31;border-radius:12px;padding:12px;font-size:12px;display:flex;flex-direction:column;gap:6px;" class="tabular"></div>
+  </div>
+</div>
+
+<!-- Education & Interactive EV Calculator Modal -->
+<div class="modal-backdrop" id="eduModal">
+  <div class="modal-sheet">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div>
+        <div style="font-size:14px;font-weight:800;">Обучение и калькулятор EV</div>
+        <div style="font-size:11px;color:#94a3b8;">Математика прогнозов (k = 0.80) · риск-менеджмент</div>
+      </div>
+      <button type="button" id="closeEduModal" style="color:#94a3b8;font-size:12px;font-weight:700;">Закрыть</button>
+    </div>
+
+    <div class="edu-tabs" id="eduTabs">
+      <button type="button" class="edu-tab-btn on" data-edu-tab="calc">Калькулятор EV</button>
+      <button type="button" class="edu-tab-btn" data-edu-tab="guide">Справочник</button>
+    </div>
+
+    <div id="eduPaneCalc">
+      <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;">
+        <span style="color:var(--text-muted);">Точность прогнозов (p):</span>
+        <strong id="eduAccLbl" class="tabular" style="color:var(--blue-light);">56%</strong>
+      </div>
+      <input type="range" id="eduAccRange" class="edu-slider" min="35" max="75" step="1" value="56" />
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-dim);margin-bottom:8px;">
+        <span>35%</span><span>Безубыток 55,6%</span><span>75%</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:4px;">
+        <div>
+          <div style="font-size:10px;color:var(--text-muted);margin-bottom:3px;">Ставка (б.)</div>
+          <input type="number" id="eduStakeInp" class="lvl-input tabular" style="width:100%;" value="500" min="10" max="50000" step="50" />
+        </div>
+        <div>
+          <div style="font-size:10px;color:var(--text-muted);margin-bottom:3px;">Серия прогнозов</div>
+          <input type="number" id="eduCountInp" class="lvl-input tabular" style="width:100%;" value="100" min="10" max="1000" step="10" />
+        </div>
+      </div>
+
+      <div class="edu-kpi-grid tabular">
+        <div class="edu-kpi">
+          <div class="k">Ожидание (EV) на 1 сделку</div>
+          <div class="v" id="eduEvPct">+0.8%</div>
+        </div>
+        <div class="edu-kpi">
+          <div class="k">Ожид. итог за серию</div>
+          <div class="v" id="eduEvNet">+400 б.</div>
+        </div>
+        <div class="edu-kpi">
+          <div class="k">Порог безубыточности</div>
+          <div class="v" style="color:var(--amber);">55.6%</div>
+        </div>
+        <div class="edu-kpi">
+          <div class="k">Риск 5 убытков подряд</div>
+          <div class="v" id="eduStreakRisk" style="color:#f87171;">81%</div>
+        </div>
+      </div>
+      <div style="font-size:10.5px;color:var(--text-muted);line-height:1.4;">
+        Формула: <span class="mono">EV = p · k − (1 − p)</span>. При коэффициенте выплаты <span class="mono">k = 0.80</span>
+        угадывание 50/50 даёт отрицательное ожидание −10% на каждый прогноз. Для плюсовой дистанции требуется точность строго выше 55,6% и ограничение ставки 1–5% от баланса.
+      </div>
+    </div>
+
+    <div id="eduPaneGuide" style="display:none;flex-direction:column;gap:8px;font-size:11.5px;line-height:1.45;color:var(--text-muted);">
+      <div class="card" style="padding:9px;">
+        <strong style="color:var(--text);">↑ Выше / ↓ Ниже и ⇄ Коридор</strong><br/>
+        • <b>Выше / Ниже</b>: сравнивается серверная цена входа <span class="mono">P₀</span> и цена расчёта <span class="mono">P_end</span>.<br/>
+        • <b>Коридор [L; U]</b>: границы автоматически калибруются по волатильности EWMA (<span class="mono">P(L ≤ P_end ≤ U) ≈ 50%</span>).
+      </div>
+      <div class="card" style="padding:9px;">
+        <strong style="color:var(--text);">График: Pinch-to-Zoom 2 пальцами и уровни 🔔</strong><br/>
+        • <b>2 пальца</b>: разведите или сведите пальцы на графике для плавного масштабирования свечей.<br/>
+        • <b>1 палец</b>: горизонтальный сдвиг истории и просмотр OHLC.<br/>
+        • <b>Кнопка 🔔</b>: ставит горизонтальный уровень поддержки/сопротивления и звуковой алерт при касании ценой.
+      </div>
+      <div class="card" style="padding:9px;">
+        <strong style="color:var(--text);">Индикаторы EMA(9/21), BB(20,2) и RSI(14)</strong><br/>
+        • EMA 9 выше EMA 21 — восходящий краткосрочный импульс.<br/>
+        • RSI ≥ 70 — зона перекупленности; RSI ≤ 30 — зона перепроданности.<br/>
+        • Все сигналы строятся только по закрытым свечам без перерисовки.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 4-Digit Android PIN Lock Screen -->
+<div class="pin-overlay" id="pinOverlay">
+  <div class="pin-card">
+    <div class="logo-box" style="width:46px;height:46px;font-size:20px;">🔒</div>
+    <div>
+      <div style="font-size:15px;font-weight:900;" id="pinTitle">Задайте 4-значный PIN</div>
+      <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;" id="pinSub">Локальная защита входа в «Опцию»</div>
+    </div>
+    <div class="pin-dots" id="pinDots">
+      <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
+    </div>
+    <div id="pinErr" style="font-size:11px;color:#f87171;min-height:15px;font-weight:700;"></div>
+    <div class="pin-keypad" id="pinKeypad">
+      <button type="button" class="pin-key" data-pin-key="1">1</button>
+      <button type="button" class="pin-key" data-pin-key="2">2</button>
+      <button type="button" class="pin-key" data-pin-key="3">3</button>
+      <button type="button" class="pin-key" data-pin-key="4">4</button>
+      <button type="button" class="pin-key" data-pin-key="5">5</button>
+      <button type="button" class="pin-key" data-pin-key="6">6</button>
+      <button type="button" class="pin-key" data-pin-key="7">7</button>
+      <button type="button" class="pin-key" data-pin-key="8">8</button>
+      <button type="button" class="pin-key" data-pin-key="9">9</button>
+      <button type="button" class="pin-key muted" id="pinCancelBtn">Отмена</button>
+      <button type="button" class="pin-key" data-pin-key="0">0</button>
+      <button type="button" class="pin-key" id="pinBackBtn">⌫</button>
+    </div>
+    <button type="button" id="pinResetLink" style="display:none;font-size:11px;color:var(--text-muted);text-decoration:underline;">
+      Сбросить локальный PIN-код
+    </button>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+(function() {
+  'use strict';
+
+  const INSTRUMENTS = [
+    { symbol: 'EUR/USD', label: 'Евро / Доллар США', cls: 'Валюта', dec: 5, tick: 0.00001, pip: 0.0001, base: 1.09245, spread: 0.00002, vol: 0.00018, src: 'Kraken WS (Free)' },
+    { symbol: 'GBP/USD', label: 'Фунт / Доллар США', cls: 'Валюта', dec: 5, tick: 0.00001, pip: 0.0001, base: 1.30907, spread: 0.00003, vol: 0.00022, src: 'Kraken WS (Free)' },
+    { symbol: 'USD/JPY', label: 'Доллар США / Иена', cls: 'Валюта', dec: 3, tick: 0.001, pip: 0.01, base: 159.542, spread: 0.012, vol: 0.00023, src: 'ECB Frankfurter (Free)' },
+    { symbol: 'USD/CHF', label: 'Доллар США / Франк', cls: 'Валюта', dec: 5, tick: 0.00001, pip: 0.0001, base: 0.83761, spread: 0.00003, vol: 0.00017, src: 'Kraken WS (Free)' },
+    { symbol: 'AUD/USD', label: 'Австрал. доллар / USD', cls: 'Валюта', dec: 5, tick: 0.00001, pip: 0.0001, base: 0.66471, spread: 0.00003, vol: 0.00021, src: 'Kraken WS (Free)' },
+    { symbol: 'USD/CAD', label: 'Доллар США / Канад. долл.', cls: 'Валюта', dec: 5, tick: 0.00001, pip: 0.0001, base: 1.42464, spread: 0.00004, vol: 0.00018, src: 'Kraken WS (Free)' },
+    { symbol: 'EUR/GBP', label: 'Евро / Британский фунт', cls: 'Валюта', dec: 5, tick: 0.00001, pip: 0.0001, base: 0.83456, spread: 0.00003, vol: 0.00014, src: 'Kraken WS (Free)' },
+    { symbol: 'XAU/USD', label: 'Золото (PAXG / Spot)', cls: 'Металл', dec: 2, tick: 0.01, pip: 0.1, base: 3641.49, spread: 0.45, vol: 0.00040, src: 'Kraken PAXG + GoldAPI' },
+    { symbol: 'XAG/USD', label: 'Серебро (Spot)', cls: 'Металл', dec: 3, tick: 0.001, pip: 0.01, base: 43.231, spread: 0.015, vol: 0.00055, src: 'GoldAPI (Free)' },
+    { symbol: 'BTC/USD', label: 'Биткоин (24/7)', cls: '24/7', dec: 1, tick: 0.1, pip: 1.0, base: 58357.1, spread: 0.2, vol: 0.00065, src: 'Kraken 24/7 WS (Free)' }
+  ];
+
+  const DURATIONS = [
+    { sec: 30, short: '30с', label: '30 сек' },
+    { sec: 60, short: '1м', label: '1 мин' },
+    { sec: 180, short: '3м', label: '3 мин' },
+    { sec: 300, short: '5м', label: '5 мин' },
+    { sec: 900, short: '15м', label: '15 мин' },
+    { sec: 1800, short: '30м', label: '30 мин' },
+    { sec: 3600, short: '1ч', label: '1 час' },
+    { sec: 7200, short: '2ч', label: '2 часа' },
+    { sec: 14400, short: '4ч', label: '4 часа' },
+    { sec: 21600, short: '6ч', label: '6 часов' }
+  ];
+
+  const PAYOUT_K = 0.80;
+  const LAMBDA = Math.pow(2, -1 / 60);
+  const HALF_H = 120;
+
+  const state = {
+    symbol: 'EUR/USD',
+    timeframe: '1m',
+    chartType: 'candles',
+    showEma: true,
+    showBb: false,
+    showRsi: true,
+    zoomCount: 68,
+    panOffset: 0,
+    hoverBarIdx: null,
+    levels: [],
+    levelsBarOpen: false,
+    levelAlertOpt: true,
+    theme: 'dark',
+    pinCode: null,
+    pinMode: 'setup',
+    pinBuffer: '',
+    favorites: ['EUR/USD', 'GBP/USD', 'USD/JPY', 'XAU/USD', 'BTC/USD'],
+    instSearch: '',
+    instCat: 'ALL',
+    direction: 'HIGHER',
+    durationSec: 30,
+    tickSeq: 100001,
+    ticks: {},
+    candles1m: {},
+    corridorQuote: null,
+    activeForecasts: [],
+    history: [],
+    histSubTab: 'list',
+    histStatusFilter: 'ALL',
+    histDirFilter: 'ALL',
+    ledger: [
+      { id: 1, opType: 'INITIAL_GRANT', delta: 10000, balanceAfter: 10000, ts: Date.now() - 3600000, note: 'Стартовый баланс' }
+    ],
+    signals: [],
+    sigFilterSym: 'ALL',
+    chat: [
+      {
+        id: 'm1', senderRole: 'MANAGER', senderName: 'Руководитель проекта',
+        text: 'Добро пожаловать в обновлённый прототип «Опции»! Доступно 10 пар, индикатор RSI(14), лента избранных пар, аналитика и журнал операций. Попробуйте открыть 30-секундный прогноз или проверить офлайн-очередь чата через QA «Нет сети».',
+        attachment: null, status: 'DELIVERED', ts: Date.now() - 180000
+      }
+    ],
+    chatOfflineQueue: [],
+    pendingAtt: null,
+    qa: { stale: false, closed: false, offline: false, blocked: false },
+    settings: { sound: true, confirm: false, watchlist: true, dailyRiskLimit: 2000 },
+    submitting: false,
+    activeTab: 'chart',
+    appMode: 'EDUCATIONAL', // 'EDUCATIONAL' | 'REAL_STUB' (заглушка, ничего не делает)
+    menuOpen: false,
+    menuLayout: 'bottom'    // 'bottom' | 'drawer'
+  };
+
+  let _audioCtx = null;
+  function playSound(cue) {
+    if (!state.settings.sound) return;
+    try {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return;
+      if (!_audioCtx) _audioCtx = new Ctor();
+      if (_audioCtx.state === 'suspended') _audioCtx.resume();
+      const now = _audioCtx.currentTime;
+      const tone = (freq, start, dur, vol, type) => {
+        const osc = _audioCtx.createOscillator();
+        const g = _audioCtx.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.exponentialRampToValueAtTime(vol, start + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(g); g.connect(_audioCtx.destination);
+        osc.start(start); osc.stop(start + dur + 0.02);
+      };
+      if (cue === 'open') tone(540, now, 0.09, 0.055, 'triangle');
+      else if (cue === 'win') { tone(587.3, now, 0.14, 0.07, 'sine'); tone(880, now + 0.09, 0.22, 0.08, 'sine'); }
+      else if (cue === 'loss') { tone(320, now, 0.12, 0.05, 'triangle'); tone(240, now + 0.1, 0.18, 0.045, 'triangle'); }
+      else if (cue === 'chat') tone(720, now, 0.08, 0.045, 'sine');
+    } catch (_) {}
+  }
+
+  function rnd(val, dec) { const f = Math.pow(10, dec); return Math.round(val * f) / f; }
+  function getInst(sym) { return INSTRUMENTS.find(i => i.symbol === sym) || INSTRUMENTS[0]; }
+  function getBalance() { return Math.round(state.ledger.reduce((a, e) => a + e.delta, 0) * 100) / 100; }
+  function getLocked() { return Math.round(state.activeForecasts.reduce((a, f) => a + f.stake, 0) * 100) / 100; }
+
+  function appendLedger(opType, delta, note) {
+    const bal = Math.round((getBalance() + delta) * 100) / 100;
+    state.ledger.push({ id: state.ledger.length + 1, opType, delta: Math.round(delta * 100) / 100, balanceAfter: bal, ts: Date.now(), note });
+    return bal;
+  }
+
+  function showToast(msg, tone) {
+    const wrap = document.getElementById('toastWrap');
+    const el = document.createElement('div');
+    el.className = 'toast' + (tone ? ' ' + tone : '');
+    el.textContent = msg;
+    wrap.appendChild(el);
+    setTimeout(() => { el.remove(); }, 3800);
+  }
+
+  // Seed realistic 1m candles per instrument
+  function initMarketData() {
+    const nowMin = Math.floor(Date.now() / 60000) * 60;
+    for (const inst of INSTRUMENTS) {
+      let seed = inst.symbol.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 17);
+      const prng = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 0xffffffff; };
+      const prices = [inst.base];
+      let p = inst.base;
+      for (let i = 1; i <= 140; i++) {
+        const z = (prng() + prng() + prng() - 1.5) * 1.25;
+        p = p * Math.exp(-z * inst.vol);
+        prices.push(rnd(p, inst.dec));
+      }
+      prices.reverse();
+      const bars = [];
+      for (let i = 0; i < 140; i++) {
+        const o = prices[i], c = prices[i + 1];
+        const w = Math.abs(c - o) * (0.4 + prng() * 0.8) + inst.base * inst.vol * 0.35;
+        bars.push({
+          time: nowMin - (139 - i) * 60,
+          open: o,
+          high: rnd(Math.max(o, c) + w * prng(), inst.dec),
+          low: rnd(Math.min(o, c) - w * prng(), inst.dec),
+          close: c
+        });
+      }
+      state.candles1m[inst.symbol] = bars;
+      const mid = bars[bars.length - 1].close;
+      state.ticks[inst.symbol] = {
+        tickId: ++state.tickSeq,
+        mid,
+        bid: rnd(mid - inst.spread / 2, inst.dec),
+        ask: rnd(mid + inst.spread / 2, inst.dec),
+        spread: inst.spread,
+        openRef: bars[0].open,
+        ts: Date.now()
+      };
+    }
+
+    // Seed initial closed-candle signals with honest telemetry (mix of N<50 and N>=50 Wilson CI)
+    const now = Date.now();
+    state.signals = [
+      {
+        id: 's1', symbol: 'EUR/USD', direction: 'HIGHER', durationSec: 300,
+        strategy: 'Тренд вверх (EMA 9/21 + RSI 14)', ver: 'v1.0',
+        reason: 'Пересечение EMA(9) вверх над EMA(21) на закрытой 1m свече, RSI(14) = 58.4',
+        price: state.ticks['EUR/USD'].mid, ts: now - 45000, outcome: 'PENDING',
+        stats: { total: 64, wins: 37, enough: true, wr: 57.8, ciLow: 45.6, ciHigh: 69.1, pMin: 55.6 }
+      },
+      {
+        id: 's2', symbol: 'XAU/USD', direction: 'CORRIDOR', durationSec: 900,
+        strategy: 'Коридор / Флэт (BB Width + ATR 14)', ver: 'v1.0',
+        reason: 'Ширина полос Боллинджера ниже 25-го перцентиля, EMA(9/21) горизонтальны',
+        price: state.ticks['XAU/USD'].mid, ts: now - 110000, outcome: 'PENDING',
+        stats: { total: 29, wins: 17, enough: false, wr: null, ciLow: null, ciHigh: null, pMin: 55.6 }
+      },
+      {
+        id: 's3', symbol: 'GBP/USD', direction: 'LOWER', durationSec: 300,
+        strategy: 'Возврат к среднему (BB 20,2 + RSI)', ver: 'v1.0',
+        reason: 'Закрытие за верхней полосой BB(20,2) с возвратом внутрь, RSI(14) = 68.2',
+        price: state.ticks['GBP/USD'].mid, ts: now - 165000, outcome: 'PENDING',
+        stats: { total: 54, wins: 31, enough: true, wr: 57.4, ciLow: 44.2, ciHigh: 69.7, pMin: 55.6 }
+      },
+      {
+        id: 's4', symbol: 'BTC/USD', direction: 'HIGHER', durationSec: 300,
+        strategy: 'Тренд вверх (EMA 9/21 + RSI 14)', ver: 'v1.0',
+        reason: 'Импульс на закрытой 1m свече: EMA(9) > EMA(21), RSI(14) = 61.9',
+        price: state.ticks['BTC/USD'].mid, ts: now - 210000, outcome: 'PENDING',
+        stats: { total: 18, wins: 10, enough: false, wr: null, ciLow: null, ciHigh: null, pMin: 55.6 }
+      },
+      {
+        id: 's5', symbol: 'EUR/USD', direction: 'LOWER', durationSec: 300,
+        strategy: 'Тренд вниз (EMA 9/21 + RSI 14)', ver: 'v1.0',
+        reason: 'Закрытая свеча 1m: EMA(9) < EMA(21), RSI(14) = 42.1 (завершён)',
+        price: rnd(state.ticks['EUR/USD'].mid + 0.00018, 5), pEnd: state.ticks['EUR/USD'].mid,
+        ts: now - 620000, outcome: 'WON',
+        stats: { total: 64, wins: 37, enough: true, wr: 57.8, ciLow: 45.6, ciHigh: 69.1, pMin: 55.6 }
+      },
+      {
+        id: 's6', symbol: 'USD/JPY', direction: 'HIGHER', durationSec: 300,
+        strategy: 'Возврат к среднему (BB 20,2 + RSI)', ver: 'v1.0',
+        reason: 'Возврат внутрь нижней полосы BB(20,2), RSI(14) = 31.8 (завершён — не удаляется)',
+        price: rnd(state.ticks['USD/JPY'].mid + 0.04, 3), pEnd: state.ticks['USD/JPY'].mid,
+        ts: now - 940000, outcome: 'LOST',
+        stats: { total: 54, wins: 31, enough: true, wr: 57.4, ciLow: 44.2, ciHigh: 69.7, pMin: 55.6 }
+      }
+    ];
+  }
+
+  // EWMA Corridor Algorithm (Sec. 2.4 of TZ)
+  function computeCorridorQuote(symbol, durationSec) {
+    const inst = getInst(symbol);
+    const tick = state.ticks[symbol];
+    const bars = state.candles1m[symbol] || [];
+    const now = Date.now();
+    const ttlMs = durationSec <= 30 ? 1500 : 3000;
+
+    let vEwma = inst.vol * inst.vol;
+    let sumSq = 0, cnt = 0;
+    for (let i = 1; i < bars.length; i++) {
+      const r = Math.log(bars[i].close / bars[i - 1].close);
+      const sigPrev = Math.sqrt(Math.max(vEwma, 1e-12));
+      const clipped = Math.max(-5 * sigPrev, Math.min(5 * sigPrev, r));
+      const sq = clipped * clipped;
+      vEwma = LAMBDA * vEwma + (1 - LAMBDA) * sq;
+      sumSq += sq; cnt++;
+    }
+    const vLong = cnt > 0 ? sumSq / cnt : inst.vol * inst.vol;
+    const tMin = durationSec / 60;
+    const w = Math.pow(2, -tMin / HALF_H);
+    const sigmaT = Math.sqrt((w * vEwma + (1 - w) * vLong) * tMin);
+    const qVal = durationSec <= 60 ? 0.69 : 0.6745;
+    const h = qVal * sigmaT;
+    const p0 = tick.mid;
+
+    const lower = rnd(Math.floor((p0 * Math.exp(-h)) / inst.tick) * inst.tick, inst.dec);
+    const upper = rnd(Math.ceil((p0 * Math.exp(h)) / inst.tick) * inst.tick, inst.dec);
+    const halfPips = Math.round(((upper - lower) / 2 / inst.pip) * 100) / 100;
+
+    return {
+      quoteId: 'q-' + now + '-' + Math.floor(Math.random() * 999),
+      symbol, durationSec, p0, lower, upper, halfPips,
+      sigmaPct: (sigmaT * 100).toFixed(4),
+      qVal,
+      createdAt: now,
+      expiresAt: now + ttlMs,
+      ttlMs
+    };
+  }
+
+  function refreshCorridor() {
+    state.corridorQuote = computeCorridorQuote(state.symbol, state.durationSec);
+    renderCorridorBox();
+    drawChart();
+  }
+
+  // 1-second simulation heartbeat
+  function stepMarket() {
+    if (state.qa.stale || state.qa.closed) {
+      updateHeaderAndBanners();
+      return;
+    }
+    const now = Date.now();
+    const bucketMin = Math.floor(now / 60000) * 60;
+
+    for (const inst of INSTRUMENTS) {
+      const t = state.ticks[inst.symbol];
+      const u1 = Math.max(1e-7, Math.random()), u2 = Math.random();
+      const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+      const sigma1s = (inst.vol / Math.sqrt(60)) * 1.75;
+      const drift = ((t.openRef - t.mid) / t.openRef) * 0.002;
+      const nextMid = rnd(t.mid * Math.exp(drift + sigma1s * z), inst.dec);
+
+      t.tickId = ++state.tickSeq;
+      t.mid = nextMid;
+      t.bid = rnd(nextMid - inst.spread / 2, inst.dec);
+      t.ask = rnd(nextMid + inst.spread / 2, inst.dec);
+      t.ts = now;
+
+      const bars = state.candles1m[inst.symbol];
+      const last = bars[bars.length - 1];
+      if (bucketMin > last.time) {
+        bars.push({ time: bucketMin, open: nextMid, high: nextMid, low: nextMid, close: nextMid });
+        if (bars.length > 220) bars.shift();
+      } else {
+        last.high = Math.max(last.high, nextMid);
+        last.low = Math.min(last.low, nextMid);
+        last.close = nextMid;
+      }
+    }
+
+    // Check live horizontal price alerts crossing
+    checkPriceAlerts();
+
+    // Settle expired forecasts
+    settleForecasts();
+
+    // Auto-refresh corridor quote if expired
+    if (state.direction === 'CORRIDOR') {
+      if (!state.corridorQuote || Date.now() >= state.corridorQuote.expiresAt - 200) {
+        state.corridorQuote = computeCorridorQuote(state.symbol, state.durationSec);
+      }
+    }
+
+    updateHeaderAndBanners();
+    renderActiveForecasts();
+    if (state.activeTab === 'chart') drawChart();
+  }
+
+  function settleForecasts() {
+    const now = Date.now();
+    const stillOpen = [];
+    let changed = false;
+
+    for (const f of state.activeForecasts) {
+      if (now < f.expiresAt) {
+        stillOpen.push(f);
+        continue;
+      }
+      changed = true;
+      const t = state.ticks[f.symbol];
+      const pEnd = t.mid;
+      let status = 'LOST';
+      if (f.direction === 'HIGHER') status = pEnd > f.p0 ? 'WON' : (pEnd === f.p0 ? 'REFUNDED' : 'LOST');
+      else if (f.direction === 'LOWER') status = pEnd < f.p0 ? 'WON' : (pEnd === f.p0 ? 'REFUNDED' : 'LOST');
+      else status = (pEnd >= f.lower && pEnd <= f.upper) ? 'WON' : 'LOST';
+
+      let payout = 0, netDelta = -f.stake;
+      if (status === 'WON') {
+        payout = Math.round(f.stake * (1 + PAYOUT_K) * 100) / 100;
+        netDelta = Math.round((payout - f.stake) * 100) / 100;
+        appendLedger('CREDIT_PAYOUT', payout, `Верный прогноз ${f.symbol} (${f.direction})`);
+        playSound('win');
+        showToast(`Верный прогноз ${f.symbol}! Начислено +${netDelta} б.`, 'ok');
+      } else if (status === 'REFUNDED') {
+        payout = f.stake; netDelta = 0;
+        appendLedger('REFUND_STAKE', f.stake, `Равенство цен ${f.symbol} — возврат`);
+        showToast(`Ничья по ${f.symbol}: возврат ${f.stake} б.`, 'info');
+      } else {
+        playSound('loss');
+        showToast(`Прогноз ${f.symbol} не оправдался (${netDelta} б.)`, 'err');
+      }
+
+      state.history.unshift({
+        ...f, pEnd, settlementTickId: t.tickId, settledAt: now, status, payout, netDelta
+      });
+    }
+
+    if (changed) {
+      state.activeForecasts = stillOpen;
+      renderHistory();
+      renderCabinet();
+    }
+  }
+
+  function checkPriceAlerts() {
+    if (state.levels.length === 0) return;
+    let hitAny = false;
+    for (const lvl of state.levels) {
+      if (!lvl.alertEnabled || lvl.triggered) continue;
+      const t = state.ticks[lvl.symbol];
+      if (!t) continue;
+      const crossed =
+        (lvl.initialSide === 'below' && t.mid >= lvl.price) ||
+        (lvl.initialSide === 'above' && t.mid <= lvl.price);
+      if (crossed) {
+        lvl.triggered = true;
+        hitAny = true;
+        const inst = getInst(lvl.symbol);
+        playSound('win');
+        showToast(`🔔 Алерт ${lvl.symbol}: цена достигла ${lvl.price.toFixed(inst.dec)}`, 'ok');
+      }
+    }
+    if (hitAny) renderLevelsBar();
+  }
+
+  function renderLevelsBar() {
+    const bar = document.getElementById('levelsBar');
+    const wrap = document.getElementById('levelChipsWrap');
+    const toggleBtn = document.getElementById('lvlToggleBtn');
+    const symLevels = state.levels.filter(l => l.symbol === state.symbol);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('lvl-on', state.levelsBarOpen || symLevels.length > 0);
+      toggleBtn.textContent = symLevels.length > 0 ? `🔔 ${symLevels.length}` : '🔔';
+    }
+    if (!bar || !wrap) return;
+    bar.classList.toggle('show', state.levelsBarOpen || symLevels.length > 0);
+    const form = document.getElementById('levelForm');
+    if (form) form.style.display = state.levelsBarOpen ? 'flex' : 'none';
+    const inst = getInst(state.symbol);
+    wrap.innerHTML = symLevels.map(l => {
+      const cls = l.triggered ? 'hit' : (l.alertEnabled ? '' : 'no-alert');
+      const ico = l.triggered ? '✓' : (l.alertEnabled ? '🔔' : '—');
+      return `<span class="lvl-chip ${cls} mono tabular">
+        <button type="button" data-lvl-toggle="${l.id}" title="Вкл/выкл алерт" style="font-size:10px;">${ico}</button>
+        <span>${l.price.toFixed(inst.dec)}</span>
+        <button type="button" data-lvl-del="${l.id}" title="Удалить" style="opacity:0.75;font-size:10.5px;">✕</button>
+      </span>`;
+    }).join('');
+  }
+
+  // HiDPI HTML5 Canvas Candlestick / Line Chart + EMA + Bollinger + RSI(14) + Pinch-to-Zoom + Pan + Levels + Markers
+  function getAllAggregatedCandles() {
+    const base = state.candles1m[state.symbol] || [];
+    if (state.timeframe === '1m' || state.timeframe === '15s') return base;
+    const step = state.timeframe === '5m' ? 5 : state.timeframe === '15m' ? 15 : 60;
+    const stepSec = step * 60;
+    const out = [];
+    for (const c of base) {
+      const b = Math.floor(c.time / stepSec) * stepSec;
+      const prev = out[out.length - 1];
+      if (!prev || prev.time !== b) out.push({ time: b, open: c.open, high: c.high, low: c.low, close: c.close });
+      else { prev.high = Math.max(prev.high, c.high); prev.low = Math.min(prev.low, c.low); prev.close = c.close; }
+    }
+    return out;
+  }
+
+  function getAggregatedCandles() {
+    const all = getAllAggregatedCandles();
+    const cnt = Math.min(all.length, Math.max(14, Math.round(state.zoomCount)));
+    const maxPan = Math.max(0, all.length - cnt);
+    state.panOffset = Math.max(0, Math.min(maxPan, Math.round(state.panOffset)));
+    const end = all.length - state.panOffset;
+    const start = Math.max(0, end - cnt);
+    return all.slice(start, end);
+  }
+
+  function calcEmaArr(bars, period) {
+    const k = 2 / (period + 1);
+    const res = [];
+    for (let i = 0; i < bars.length; i++) {
+      res.push(i === 0 ? bars[0].close : bars[i].close * k + res[i - 1] * (1 - k));
+    }
+    return res;
+  }
+
+  function calcRsiArr(bars, period) {
+    const out = new Array(bars.length).fill(null);
+    if (bars.length <= period) return out;
+    let gSum = 0, lSum = 0;
+    for (let i = 1; i <= period; i++) {
+      const d = bars[i].close - bars[i - 1].close;
+      if (d >= 0) gSum += d; else lSum -= d;
+    }
+    let avgG = gSum / period, avgL = lSum / period;
+    out[period] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+    for (let i = period + 1; i < bars.length; i++) {
+      const d = bars[i].close - bars[i - 1].close;
+      avgG = (avgG * (period - 1) + (d > 0 ? d : 0)) / period;
+      avgL = (avgL * (period - 1) + (d < 0 ? -d : 0)) / period;
+      out[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+    }
+    return out;
+  }
+
+  function updateTechPulse(bars) {
+    const pill = document.getElementById('techPulsePill');
+    if (!pill || bars.length < 22) return;
+    const e9 = calcEmaArr(bars, 9);
+    const e21 = calcEmaArr(bars, 21);
+    const rsiArr = calcRsiArr(bars, 14);
+    const r = rsiArr[rsiArr.length - 1];
+    if (r === null || r === undefined) return;
+    const le9 = e9[e9.length - 1], le21 = e21[e21.length - 1];
+    let lbl = 'Флэт', cls = '';
+    if (r >= 70) { lbl = 'Перекуплен'; cls = ' warn'; }
+    else if (r <= 30) { lbl = 'Перепродан'; cls = ' cool'; }
+    else if (le9 > le21 && r > 52) { lbl = 'Бычий импульс'; cls = ' up'; }
+    else if (le9 < le21 && r < 48) { lbl = 'Медвежий импульс'; cls = ' down'; }
+    pill.textContent = `RSI ${Math.round(r)} · ${lbl}`;
+    pill.className = 'pulse-pill' + cls;
+  }
+
+  function drawChart() {
+    const canvas = document.getElementById('priceCanvas');
+    if (!canvas) return;
+    const box = document.getElementById('chartBox');
+    if (box) box.classList.toggle('with-rsi', state.showRsi);
+
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    const W = rect.width, H = rect.height;
+    const padR = 62, padT = 24, padL = 6;
+    const rsiH = state.showRsi ? 58 : 0;
+    const padB = state.showRsi ? (rsiH + 22) : 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const isLight = state.theme === 'light';
+    ctx.fillStyle = isLight ? '#f8fafc' : '#0b1120';
+    ctx.fillRect(0, 0, W, H);
+
+    const inst = getInst(state.symbol);
+    const bars = getAggregatedCandles();
+    if (bars.length < 2) return;
+    updateTechPulse(bars);
+
+    const symLevels = state.levels.filter(l => l.symbol === state.symbol);
+    let minP = Infinity, maxP = -Infinity;
+    for (const b of bars) { minP = Math.min(minP, b.low); maxP = Math.max(maxP, b.high); }
+    if (state.direction === 'CORRIDOR' && state.corridorQuote) {
+      minP = Math.min(minP, state.corridorQuote.lower);
+      maxP = Math.max(maxP, state.corridorQuote.upper);
+    }
+    for (const f of state.activeForecasts) {
+      if (f.symbol !== state.symbol) continue;
+      minP = Math.min(minP, f.lower ?? f.p0);
+      maxP = Math.max(maxP, f.upper ?? f.p0);
+    }
+    for (const lvl of symLevels) {
+      minP = Math.min(minP, lvl.price);
+      maxP = Math.max(maxP, lvl.price);
+    }
+    const margin = Math.max((maxP - minP) * 0.14, inst.tick * 15);
+    minP -= margin; maxP += margin;
+    const span = maxP - minP;
+    const yOf = (p) => padT + ((maxP - p) / span) * plotH;
+    const stepX = plotW / (bars.length + 2);
+    const xOf = (i) => padL + (i + 0.5) * stepX;
+
+    // Grid lines & right price axis
+    ctx.strokeStyle = isLight ? '#e2e8f0' : '#172136';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = isLight ? '#475569' : '#64748b';
+    ctx.font = '10px ui-monospace, monospace';
+    for (let g = 0; g <= 4; g++) {
+      const y = padT + (g / 4) * plotH;
+      const pVal = maxP - (g / 4) * span;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillText(pVal.toFixed(inst.dec), W - padR + 5, y + 3);
+    }
+
+    // Corridor Shaded Band [L, U]
+    if (state.direction === 'CORRIDOR' && state.corridorQuote) {
+      const yU = yOf(state.corridorQuote.upper);
+      const yL = yOf(state.corridorQuote.lower);
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.18)';
+      ctx.fillRect(padL, yU, plotW, Math.max(2, yL - yU));
+      ctx.save();
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath(); ctx.moveTo(padL, yU); ctx.lineTo(W - padR, yU); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(padL, yL); ctx.lineTo(W - padR, yL); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = 'bold 9.5px ui-monospace, monospace';
+      ctx.fillText('U ' + state.corridorQuote.upper.toFixed(inst.dec), W - padR - 72, Math.max(padT + 10, yU - 3));
+      ctx.fillText('L ' + state.corridorQuote.lower.toFixed(inst.dec), W - padR - 72, Math.min(H - padB - 3, yL + 10));
+    }
+
+    // Bollinger Bands (20, 2)
+    if (state.showBb && bars.length >= 20) {
+      const upPts = [], lowPts = [];
+      for (let i = 19; i < bars.length; i++) {
+        let m = 0; for (let j = i - 19; j <= i; j++) m += bars[j].close; m /= 20;
+        let v = 0; for (let j = i - 19; j <= i; j++) v += (bars[j].close - m) ** 2;
+        const sd = Math.sqrt(v / 20);
+        upPts.push([xOf(i), yOf(m + 2 * sd)]);
+        lowPts.push([xOf(i), yOf(m - 2 * sd)]);
+      }
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
+      for (const arr of [upPts, lowPts]) {
+        ctx.beginPath();
+        arr.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1]));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Main Candles or Line
+    if (state.chartType === 'candles') {
+      const bw = Math.max(2.5, stepX * 0.62);
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        const x = xOf(i);
+        const up = b.close >= b.open;
+        const col = up ? '#10b981' : '#ef4444';
+        ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.moveTo(x, yOf(b.high)); ctx.lineTo(x, yOf(b.low)); ctx.stroke();
+        const yO = yOf(b.open), yC = yOf(b.close);
+        ctx.fillRect(x - bw / 2, Math.min(yO, yC), bw, Math.max(1.5, Math.abs(yC - yO)));
+      }
+    } else {
+      ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      bars.forEach((b, i) => { const x = xOf(i), y = yOf(b.close); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+      ctx.stroke();
+    }
+
+    // EMA 9 & 21
+    if (state.showEma) {
+      const e9 = calcEmaArr(bars, 9), e21 = calcEmaArr(bars, 21);
+      for (const [arr, col] of [[e9, '#38bdf8'], [e21, '#f59e0b']]) {
+        ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        arr.forEach((v, i) => { const x = xOf(i), y = yOf(v); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+        ctx.stroke();
+      }
+    }
+
+    // Active Forecast Entry Lines
+    for (const f of state.activeForecasts) {
+      if (f.symbol !== state.symbol) continue;
+      if (f.direction === 'CORRIDOR') {
+        ctx.save(); ctx.strokeStyle = '#38bdf8'; ctx.setLineDash([2, 2]); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(padL, yOf(f.upper)); ctx.lineTo(W - padR, yOf(f.upper)); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(padL, yOf(f.lower)); ctx.lineTo(W - padR, yOf(f.lower)); ctx.stroke();
+        ctx.restore();
+      } else {
+        const yf = yOf(f.p0);
+        ctx.strokeStyle = f.direction === 'HIGHER' ? '#10b981' : '#ef4444';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.moveTo(padL, yf); ctx.lineTo(W - padR, yf); ctx.stroke();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.font = 'bold 9.5px sans-serif';
+        ctx.fillText((f.direction === 'HIGHER' ? '↑ ' : '↓ ') + f.stake + ' б.', padL + 6, yf - 3);
+      }
+    }
+
+    // User Horizontal Support/Resistance Levels & Price Alerts
+    for (const lvl of symLevels) {
+      const yl = yOf(lvl.price);
+      if (yl < padT - 4 || yl > padT + plotH + 4) continue;
+      ctx.save();
+      ctx.strokeStyle = lvl.triggered ? '#10b981' : (lvl.alertEnabled ? '#f59e0b' : '#a855f7');
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(padL, yl); ctx.lineTo(W - padR, yl); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = lvl.triggered ? '#10b981' : (lvl.alertEnabled ? '#f59e0b' : '#a855f7');
+      ctx.font = 'bold 9.5px ui-monospace, monospace';
+      const lbl = (lvl.triggered ? '✓ ' : (lvl.alertEnabled ? '🔔 ' : '— ')) + lvl.price.toFixed(inst.dec);
+      ctx.fillText(lbl, padL + 6, Math.max(padT + 10, yl - 3));
+    }
+
+    // Settled Forecast Markers (✓ / ✕) directly on candles
+    const symSettled = state.history.filter(f => f.symbol === state.symbol).slice(0, 16);
+    if (symSettled.length > 0 && bars.length > 0) {
+      const firstT = bars[0].time, lastT = bars[bars.length - 1].time;
+      for (const f of symSettled) {
+        const tsSec = Math.floor((f.settledAt || f.openedAt) / 1000);
+        if (tsSec < firstT - 60 || tsSec > lastT + 3600) continue;
+        let bestIdx = bars.length - 1, bestDiff = Infinity;
+        for (let i = 0; i < bars.length; i++) {
+          const d = Math.abs(bars[i].time - tsSec);
+          if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+        }
+        const bx = xOf(bestIdx);
+        const bar = bars[bestIdx];
+        const won = f.status === 'WON', lost = f.status === 'LOST';
+        const col = won ? '#10b981' : (lost ? '#ef4444' : '#94a3b8');
+        const above = f.direction === 'LOWER';
+        const my = above ? Math.max(padT + 12, yOf(bar.high) - 11) : Math.min(padT + plotH - 6, yOf(bar.low) + 12);
+        ctx.fillStyle = col;
+        ctx.font = 'bold 9.5px sans-serif';
+        const tag = `${won ? '✓' : lost ? '✕' : '='}${f.netDelta > 0 ? '+' : ''}${f.netDelta}`;
+        ctx.fillText(tag, Math.max(padL + 2, Math.min(W - padR - 46, bx - 16)), my);
+      }
+    }
+
+    // Live Price Horizontal Line & Tag
+    const cur = state.ticks[state.symbol].mid;
+    const yCur = yOf(cur);
+    ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, yCur); ctx.lineTo(W - padR, yCur); ctx.stroke();
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(W - padR + 1, yCur - 8, padR - 2, 16);
+    ctx.fillStyle = '#0b1120';
+    ctx.font = 'bold 9.5px ui-monospace, monospace';
+    ctx.fillText(cur.toFixed(inst.dec), W - padR + 4, yCur + 3);
+
+    // Optional RSI(14) Sub-Pane
+    if (state.showRsi) {
+      const rsiTop = padT + plotH + 6;
+      const rsiInnerH = rsiH - 8;
+      const yRsi = (v) => rsiTop + ((100 - v) / 100) * rsiInnerH;
+      ctx.strokeStyle = '#23314d'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, rsiTop - 3); ctx.lineTo(W - padR, rsiTop - 3); ctx.stroke();
+
+      // 70 / 30 guide lines
+      ctx.save();
+      ctx.setLineDash([3, 3]); ctx.lineWidth = 0.9;
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
+      ctx.beginPath(); ctx.moveTo(padL, yRsi(70)); ctx.lineTo(W - padR, yRsi(70)); ctx.stroke();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.beginPath(); ctx.moveTo(padL, yRsi(30)); ctx.lineTo(W - padR, yRsi(30)); ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = '#64748b'; ctx.font = '8.5px ui-monospace, monospace';
+      ctx.fillText('70', W - padR + 5, yRsi(70) + 3);
+      ctx.fillText('30', W - padR + 5, yRsi(30) + 3);
+      ctx.fillText('RSI(14)', padL + 4, rsiTop + 9);
+
+      const rsiArr = calcRsiArr(bars, 14);
+      ctx.strokeStyle = '#a78bfa'; ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      let started = false;
+      let lastRsi = null;
+      rsiArr.forEach((v, i) => {
+        if (v === null) return;
+        lastRsi = v;
+        const x = xOf(i), y = yRsi(v);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      if (lastRsi !== null) {
+        ctx.fillStyle = '#c4b5fd'; ctx.font = 'bold 9px ui-monospace, monospace';
+        ctx.fillText(lastRsi.toFixed(1), W - padR + 24, yRsi(lastRsi) + 3);
+      }
+    }
+
+    // Interactive Crosshair on Hover / Touch
+    const ovOhlc = document.getElementById('ovOhlc');
+    if (state.hoverBarIdx !== null && bars[state.hoverBarIdx]) {
+      const hb = bars[state.hoverBarIdx];
+      const hx = xOf(state.hoverBarIdx);
+      const hy = yOf(hb.close);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, H - 18); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(padL, hy); ctx.lineTo(W - padR, hy); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(W - padR + 1, hy - 8, padR - 2, 16);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 9px ui-monospace, monospace';
+      ctx.fillText(hb.close.toFixed(inst.dec), W - padR + 4, hy + 3);
+      if (ovOhlc) {
+        const tc = isLight ? '#0f172a' : '#e2e8f0';
+        const cc = isLight ? '#0f172a' : '#fff';
+        ovOhlc.innerHTML = `O <strong style="color:${tc}">${hb.open.toFixed(inst.dec)}</strong> H <strong style="color:#10b981">${hb.high.toFixed(inst.dec)}</strong> L <strong style="color:#ef4444">${hb.low.toFixed(inst.dec)}</strong> C <strong style="color:${cc}">${hb.close.toFixed(inst.dec)}</strong>`;
+      }
+    } else if (ovOhlc) {
+      const tk = state.ticks[state.symbol];
+      const tc = isLight ? '#0f172a' : '#e2e8f0';
+      ovOhlc.innerHTML = `Bid <strong style="color:${tc}">${tk.bid.toFixed(inst.dec)}</strong> · Ask <strong style="color:${tc}">${tk.ask.toFixed(inst.dec)}</strong>`;
+    }
+
+    // Bottom time labels
+    ctx.fillStyle = '#64748b'; ctx.font = '9.5px ui-monospace, monospace';
+    [0, Math.floor(bars.length / 2), bars.length - 1].forEach((idx) => {
+      const d = new Date(bars[idx].time * 1000);
+      const lbl = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      ctx.fillText(lbl, Math.min(W - padR - 30, xOf(idx)), H - 5);
+    });
+  }
+
+  // UI Renders
+  function getDisabledReason() {
+    if (state.appMode === 'REAL_STUB') return 'Реальный режим — заглушка';
+    if (state.qa.offline) return 'Нет соединения с сервером';
+    if (state.qa.blocked) return 'Аккаунт заблокирован';
+    if (state.qa.closed) return 'Рынок закрыт';
+    if (state.qa.stale) return 'Котировки задерживаются';
+    return null;
+  }
+
+  function renderModeAndMenuControls() {
+    const isReal = state.appMode === 'REAL_STUB';
+    const strip = document.getElementById('topModeStrip');
+    if (strip) strip.classList.toggle('real-stub', isReal);
+    const chip = document.getElementById('feedChip');
+    if (chip) chip.textContent = isReal ? 'Заглушка' : 'Прототип · 1 тик/с';
+
+    document.querySelectorAll('[data-app-mode]').forEach(btn => {
+      const m = btn.dataset.appMode;
+      btn.classList.remove('on-edu', 'on-real');
+      if (m === 'EDUCATIONAL' && !isReal) btn.classList.add('on-edu');
+      if (m === 'REAL_STUB' && isReal) btn.classList.add('on-real');
+    });
+
+    const bal = getBalance();
+    const drawerHint = document.getElementById('drawerModeHint');
+    if (drawerHint) {
+      drawerHint.textContent = isReal
+        ? 'Реальный режим — заглушка (ничего не делает, действия отключены).'
+        : `Учебный режим · виртуальные баллы (${bal.toLocaleString('ru-RU')} б.)`;
+    }
+    const cabBadge = document.getElementById('cabModeBadge');
+    if (cabBadge) {
+      cabBadge.textContent = isReal ? 'Реальный (заглушка)' : 'Учебный';
+      cabBadge.className = 'pill ' + (isReal ? 'pill-muted' : 'pill-cor');
+    }
+    const cabHint = document.getElementById('cabModeHint');
+    if (cabHint) {
+      cabHint.textContent = isReal
+        ? 'Реальный режим установлен как заглушка — ничего не делает.'
+        : 'Активен учебный режим на виртуальных баллах.';
+    }
+
+    const bottomNav = document.getElementById('bottomNav');
+    if (bottomNav) bottomNav.classList.toggle('hidden-nav', state.menuLayout === 'drawer');
+    document.querySelectorAll('[data-menu-layout]').forEach(btn => {
+      btn.classList.toggle('on-edu', btn.dataset.menuLayout === state.menuLayout);
+    });
+
+    // Quick settings labels across Drawer & Cabinet
+    document.querySelectorAll('.set-val-sound').forEach(el => {
+      el.textContent = state.settings.sound ? 'ВКЛ' : 'ВЫКЛ';
+      el.style.color = state.settings.sound ? '#10b981' : '#64748b';
+    });
+    document.querySelectorAll('.set-val-confirm').forEach(el => {
+      el.textContent = state.settings.confirm ? 'ВКЛ' : '1-тап';
+      el.style.color = state.settings.confirm ? '#93c5fd' : '#64748b';
+    });
+    document.querySelectorAll('.set-val-watchlist').forEach(el => {
+      el.textContent = state.settings.watchlist ? 'ВКЛ' : 'Скрыта';
+      el.style.color = state.settings.watchlist ? '#f59e0b' : '#64748b';
+    });
+    document.querySelectorAll('[data-risk-limit]').forEach(btn => {
+      const v = Number(btn.dataset.riskLimit);
+      btn.classList.toggle('on-warn', (state.settings.dailyRiskLimit || 0) === v);
+    });
+
+    // Theme & PIN UI sync
+    document.body.classList.toggle('theme-light', state.theme === 'light');
+    document.querySelectorAll('.set-val-theme').forEach(el => {
+      el.textContent = state.theme === 'light' ? 'Светлая' : 'Тёмная';
+    });
+    const hasPin = Boolean(state.pinCode);
+    document.querySelectorAll('.set-val-pin').forEach(el => {
+      el.textContent = hasPin ? 'PIN ВКЛ' : 'Нет';
+      el.style.color = hasPin ? '#10b981' : '#64748b';
+    });
+    const pSetup = document.getElementById('cabPinSetupBtn');
+    const pLock = document.getElementById('cabPinLockBtn');
+    const pClear = document.getElementById('cabPinClearBtn');
+    if (pSetup) pSetup.style.display = hasPin ? 'none' : 'block';
+    if (pLock) pLock.style.display = hasPin ? 'block' : 'none';
+    if (pClear) pClear.style.display = hasPin ? 'block' : 'none';
+    renderLevelsBar();
+  }
+
+  function updateEduCalculator() {
+    const acc = Number(document.getElementById('eduAccRange').value) || 56;
+    const stake = Math.max(10, Number(document.getElementById('eduStakeInp').value) || 500);
+    const cnt = Math.max(10, Number(document.getElementById('eduCountInp').value) || 100);
+    const p = acc / 100;
+    const evPct = Math.round((p * PAYOUT_K - (1 - p)) * 1000) / 10;
+    const evNet = Math.round(cnt * stake * (p * PAYOUT_K - (1 - p)));
+    const risk5 = Math.min(99, Math.round((1 - Math.pow(1 - Math.pow(1 - p, 5), Math.max(1, cnt - 4))) * 100));
+
+    document.getElementById('eduAccLbl').textContent = acc + '%';
+    const evPctEl = document.getElementById('eduEvPct');
+    evPctEl.textContent = (evPct > 0 ? '+' : '') + evPct.toFixed(1) + '%';
+    evPctEl.style.color = evPct >= 0 ? '#10b981' : '#ef4444';
+    const evNetEl = document.getElementById('eduEvNet');
+    evNetEl.textContent = (evNet > 0 ? '+' : '') + evNet.toLocaleString('ru-RU') + ' б.';
+    evNetEl.style.color = evNet >= 0 ? '#10b981' : '#ef4444';
+    document.getElementById('eduStreakRisk').textContent = risk5 + '%';
+  }
+
+  function renderPinDots() {
+    const dots = document.querySelectorAll('#pinDots .pin-dot');
+    dots.forEach((d, idx) => d.classList.toggle('filled', idx < state.pinBuffer.length));
+  }
+
+  function openPinOverlay(mode) {
+    state.pinMode = mode;
+    state.pinBuffer = '';
+    document.getElementById('pinErr').textContent = '';
+    document.getElementById('pinTitle').textContent = mode === 'setup' ? 'Задайте 4-значный PIN' : 'Введите PIN-код';
+    document.getElementById('pinSub').textContent = mode === 'setup'
+      ? 'Локальная защита входа в «Опцию»'
+      : 'Экран заблокирован (введите 4 цифры)';
+    document.getElementById('pinCancelBtn').style.visibility = mode === 'setup' ? 'visible' : 'hidden';
+    document.getElementById('pinResetLink').style.display = mode === 'unlock' ? 'inline-block' : 'none';
+    renderPinDots();
+    document.getElementById('pinOverlay').classList.add('show');
+  }
+
+  function renderWatchlistStrip() {
+    const strip = document.getElementById('watchlistStrip');
+    if (!strip) return;
+    strip.classList.toggle('hidden', !state.settings.watchlist);
+    if (!state.settings.watchlist) return;
+    const favList = INSTRUMENTS.filter(i => state.favorites.includes(i.symbol));
+    const list = favList.length > 0 ? favList : INSTRUMENTS.slice(0, 5);
+    strip.innerHTML = list.map(inst => {
+      const t = state.ticks[inst.symbol];
+      const chg = ((t.mid - t.openRef) / t.openRef) * 100;
+      const on = inst.symbol === state.symbol;
+      return `<button type="button" class="wl-pill ${on ? 'on' : ''}" data-wl-sym="${inst.symbol}">
+        <strong style="color:#fff;">${inst.symbol}</strong>
+        <span class="mono tabular">${t.mid.toFixed(inst.dec)}</span>
+        <span class="tabular" style="font-weight:800;color:${chg >= 0 ? '#10b981' : '#ef4444'};">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>
+      </button>`;
+    }).join('');
+  }
+
+  function updateHeaderAndBanners() {
+    const inst = getInst(state.symbol);
+    const t = state.ticks[state.symbol];
+    const chg = ((t.mid - t.openRef) / t.openRef) * 100;
+    document.getElementById('hdrSymbol').textContent = state.symbol;
+    document.getElementById('hdrPrice').textContent = t.mid.toFixed(inst.dec);
+    const chgEl = document.getElementById('hdrChg');
+    chgEl.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%';
+    chgEl.style.color = chg >= 0 ? '#10b981' : '#ef4444';
+
+    document.getElementById('ovSource').textContent = 'Опция · ' + inst.src + ' (наведите/коснитесь графика для OHLC)';
+    document.getElementById('tickFooter').textContent = `Цена входа и расчёт определяются сервером · ${state.symbol} · Тик #${t.tickId}`;
+
+    const isReal = state.appMode === 'REAL_STUB';
+    const bal = getBalance();
+    const locked = getLocked();
+    const balLbl = document.getElementById('hdrBalLabel');
+    if (balLbl) balLbl.textContent = isReal ? 'Реальный режим' : 'Опция · Баланс';
+    document.getElementById('hdrBalance').textContent = isReal ? 'Заглушка' : (bal.toLocaleString('ru-RU') + ' б.');
+    const lEl = document.getElementById('hdrLocked');
+    lEl.style.display = (!isReal && locked > 0) ? 'block' : 'none';
+    lEl.textContent = 'В игре: ' + locked.toLocaleString('ru-RU') + ' б.';
+
+    document.getElementById('bannerRealStub').classList.toggle('show', isReal);
+    document.getElementById('bannerOffline').classList.toggle('show', !isReal && state.qa.offline);
+    document.getElementById('bannerBlocked').classList.toggle('show', !isReal && !state.qa.offline && state.qa.blocked);
+    document.getElementById('bannerClosed').classList.toggle('show', !isReal && !state.qa.offline && !state.qa.blocked && state.qa.closed);
+    document.getElementById('bannerStale').classList.toggle('show', !isReal && !state.qa.offline && !state.qa.blocked && !state.qa.closed && state.qa.stale);
+
+    // Educational daily risk guardrail notice
+    const rb = document.getElementById('riskLimitBanner');
+    if (rb) {
+      const startDay = new Date(); startDay.setHours(0, 0, 0, 0);
+      const todayNet = Math.round(state.history.filter(f => f.settledAt >= startDay.getTime()).reduce((a, f) => a + f.netDelta, 0) * 100) / 100;
+      const lim = state.settings.dailyRiskLimit;
+      const hit = !isReal && lim && todayNet <= -lim;
+      rb.classList.toggle('show', Boolean(hit));
+      if (hit) {
+        rb.innerHTML = `<strong>Учебный дневной стоп-лимит (−${lim.toLocaleString('ru-RU')} б.) достигнут.</strong> Итог за сегодня: ${todayNet.toLocaleString('ru-RU')} б. Рекомендуется перерыв (настройка в Кабинете).`;
+      }
+    }
+
+    renderWatchlistStrip();
+    renderModeAndMenuControls();
+    updateForecastTicket();
+  }
+
+  function renderCorridorBox() {
+    const box = document.getElementById('corridorBox');
+    box.classList.toggle('show', state.direction === 'CORRIDOR');
+    if (state.direction !== 'CORRIDOR' || !state.corridorQuote) return;
+    const inst = getInst(state.symbol);
+    const q = state.corridorQuote;
+    document.getElementById('corL').textContent = q.lower.toFixed(inst.dec);
+    document.getElementById('corU').textContent = q.upper.toFixed(inst.dec);
+    document.getElementById('corHalf').textContent = '±' + q.halfPips + ' п.';
+    document.getElementById('corMeta').textContent = `σ_T = ${q.sigmaPct}% · q = ${q.qVal} · ewma-v1.0`;
+    const rem = Math.max(0, q.expiresAt - Date.now());
+    document.getElementById('corTtl').textContent = (rem / 1000).toFixed(1) + ' с';
+    document.getElementById('corBar').style.width = Math.max(0, Math.min(100, (rem / q.ttlMs) * 100)) + '%';
+  }
+
+  function updateForecastTicket() {
+    const stake = Math.max(0, Number(document.getElementById('stakeInput').value) || 0);
+    const bal = getBalance();
+    const profit = Math.round(stake * PAYOUT_K * 100) / 100;
+    const ret = Math.round(stake * (1 + PAYOUT_K) * 100) / 100;
+    document.getElementById('profitPreview').textContent = '+' + profit.toLocaleString('ru-RU') + ' б.';
+    document.getElementById('returnPreview').textContent = ret.toLocaleString('ru-RU') + ' б.';
+    document.getElementById('stakeWarn').style.display = stake > bal ? 'block' : 'none';
+
+    const btn = document.getElementById('submitBtn');
+    const dis = getDisabledReason();
+    const cant = Boolean(dis) || stake < 10 || stake > bal || state.submitting;
+    btn.disabled = cant;
+    btn.className = 'cta-btn' + (state.direction === 'LOWER' ? ' down' : state.direction === 'CORRIDOR' ? ' cor' : '');
+    if (dis) btn.textContent = dis;
+    else {
+      const dirTxt = state.direction === 'HIGHER' ? 'Выше' : state.direction === 'LOWER' ? 'Ниже' : 'Коридор';
+      btn.textContent = `Сделать прогноз · ${dirTxt} (${stake.toLocaleString('ru-RU')} б.)`;
+    }
+    renderCorridorBox();
+  }
+
+  function renderActiveForecasts() {
+    const strip = document.getElementById('activeStrip');
+    const list = document.getElementById('activeList');
+    const badge = document.getElementById('badgeActive');
+    const cnt = state.activeForecasts.length;
+    strip.classList.toggle('hidden', cnt === 0);
+    badge.textContent = String(cnt);
+    badge.classList.toggle('show', cnt > 0);
+    const dbAct = document.getElementById('drawerBadgeActive');
+    if (dbAct) { dbAct.textContent = String(cnt); dbAct.classList.toggle('show', cnt > 0); }
+    document.getElementById('activeTitle').textContent = `Активные прогнозы (${cnt})`;
+
+    const now = Date.now();
+    list.innerHTML = state.activeForecasts.map((f) => {
+      const inst = getInst(f.symbol);
+      const cur = state.ticks[f.symbol].mid;
+      const rem = Math.max(0, f.expiresAt - now);
+      const sec = Math.ceil(rem / 1000);
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      const pct = Math.max(0, Math.min(100, (rem / (f.durationSec * 1000)) * 100));
+      let inZone = false;
+      if (f.direction === 'HIGHER') inZone = cur > f.p0;
+      else if (f.direction === 'LOWER') inZone = cur < f.p0;
+      else inZone = cur >= f.lower && cur <= f.upper;
+      const info = f.direction === 'CORRIDOR'
+        ? `[${f.lower.toFixed(inst.dec)}; ${f.upper.toFixed(inst.dec)}]`
+        : `Вход ${f.p0.toFixed(inst.dec)} → ${cur.toFixed(inst.dec)}`;
+      const dirArrow = f.direction === 'HIGHER' ? '↑ Выше' : f.direction === 'LOWER' ? '↓ Ниже' : '⇄ Коридор';
+      return `<div class="active-card" data-jump-sym="${f.symbol}">
+        <div class="active-row">
+          <div>
+            <div style="font-size:12px;font-weight:800;">${f.symbol} · ${dirArrow} · ${f.stake} б.</div>
+            <div class="mono tabular" style="font-size:10px;color:#94a3b8;margin-top:2px;">${info}</div>
+          </div>
+          <div style="text-align:right;" class="tabular">
+            <div class="mono" style="font-size:12.5px;font-weight:800;">${mm}:${ss}</div>
+            <span class="pill ${inZone ? 'pill-up' : 'pill-down'}" style="margin-top:2px;">${inZone ? 'В зоне' : 'Вне зоны'}</span>
+          </div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:${inZone ? '#10b981' : '#3b82f6'};"></div></div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderSignals() {
+    const fWrap = document.getElementById('sigSymFilters');
+    fWrap.innerHTML = ['ALL', ...INSTRUMENTS.map(i => i.symbol)].map(sym =>
+      `<button type="button" class="chip-btn ${state.sigFilterSym === sym ? 'on' : ''}" data-sig-sym="${sym}">${sym === 'ALL' ? 'Все пары' : sym}</button>`
+    ).join('');
+
+    const filtered = state.signals.filter(s => state.sigFilterSym === 'ALL' || s.symbol === state.sigFilterSym);
+    const pendingSigCnt = state.signals.filter(s => s.outcome === 'PENDING').length;
+    document.getElementById('badgeSignals').textContent = String(pendingSigCnt);
+    const dbSig = document.getElementById('drawerBadgeSignals');
+    if (dbSig) { dbSig.textContent = String(pendingSigCnt); dbSig.classList.toggle('show', pendingSigCnt > 0); }
+
+    document.getElementById('signalsList').innerHTML = filtered.map(s => {
+      const inst = getInst(s.symbol);
+      const dirCls = s.direction === 'HIGHER' ? 'pill-up' : s.direction === 'LOWER' ? 'pill-down' : 'pill-cor';
+      const dirTxt = s.direction === 'HIGHER' ? '↑ Выше' : s.direction === 'LOWER' ? '↓ Ниже' : '⇄ Коридор';
+      const outBadge = s.outcome === 'PENDING'
+        ? '<span class="pill pill-warn">Активен</span>'
+        : s.outcome === 'WON' ? '<span class="pill pill-up">Сбылся</span>' : '<span class="pill pill-down">Не сбылся</span>';
+      const statsHtml = s.stats.enough
+        ? `<div style="display:flex;justify-content:space-between;" class="tabular"><strong>Верных: ${s.stats.wr}% (${s.stats.wins}/${s.stats.total})</strong><span style="color:#94a3b8;">95% CI: [${s.stats.ciLow}%; ${s.stats.ciHigh}%]</span></div>`
+        : `<div style="color:#fcd34d;" class="tabular">Недостаточно данных (${s.stats.total} из 50 наблюдений)</div>`;
+      return `<div class="sig-card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <strong style="font-size:13.5px;">${s.symbol}</strong>
+              <span class="pill ${dirCls}">${dirTxt}</span>
+              <span class="pill pill-muted">${s.durationSec / 60} мин</span>
+              <span style="font-size:10px;color:#64748b;">${s.ver}</span>
+            </div>
+            <div style="font-size:11px;color:#94a3b8;margin-top:2px;">${s.strategy}</div>
+          </div>
+          ${outBadge}
+        </div>
+        <div style="font-size:11.5px;color:#cbd5e1;">${s.reason}</div>
+        <div class="mono tabular" style="display:flex;justify-content:space-between;background:#0b1120;padding:6px 9px;border-radius:9px;font-size:10.5px;color:#94a3b8;">
+          <span>Цена: ${s.price.toFixed(inst.dec)}</span>
+          <span>Порог pₘᵢₙ: ${s.stats.pMin}%</span>
+        </div>
+        <div style="background:#0b1120;border:1px solid #1e293b;border-radius:10px;padding:7px 9px;font-size:10.5px;">
+          <div style="color:#94a3b8;margin-bottom:3px;">Честная статистика стратегии (${s.ver}):</div>
+          ${statsHtml}
+        </div>
+        <button type="button" class="open-chart-btn" data-open-sym="${s.symbol}" data-open-dur="${s.durationSec}" data-open-dir="${s.direction}">
+          Открыть на графике →
+        </button>
+      </div>`;
+    }).join('');
+  }
+
+  function renderHistory() {
+    const h = state.history;
+    const wins = h.filter(x => x.status === 'WON').length;
+    const losses = h.filter(x => x.status === 'LOST').length;
+    const dec = wins + losses;
+    const wr = dec > 0 ? Math.round((wins / dec) * 1000) / 10 : null;
+    const net = Math.round(h.reduce((a, x) => a + x.netDelta, 0) * 100) / 100;
+
+    document.getElementById('kpiTotal').textContent = String(h.length);
+    document.getElementById('kpiWL').textContent = `+${wins} / −${losses}`;
+    const wrEl = document.getElementById('kpiWr');
+    wrEl.textContent = wr !== null ? wr + '%' : '—';
+    wrEl.style.color = wr === null ? '#cbd5e1' : wr >= 55.6 ? '#10b981' : '#fcd34d';
+    const netEl = document.getElementById('kpiNet');
+    netEl.textContent = (net > 0 ? '+' : '') + net.toLocaleString('ru-RU');
+    netEl.style.color = net >= 0 ? '#10b981' : '#ef4444';
+
+    // Equity SVG
+    const svg = document.getElementById('equitySvg');
+    const pts = state.ledger.map(e => e.balanceAfter);
+    if (pts.length >= 2) {
+      const min = Math.min(...pts), max = Math.max(...pts), rng = Math.max(max - min, 100);
+      const poly = pts.map((v, i) => {
+        const x = 6 + (i / (pts.length - 1)) * 328;
+        const y = 60 - ((v - min) / rng) * 50;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      const col = pts[pts.length - 1] >= pts[0] ? '#10b981' : '#ef4444';
+      svg.innerHTML = `<polyline fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${poly}" />`;
+    } else {
+      svg.innerHTML = `<text x="170" y="38" text-anchor="middle" fill="#64748b" font-size="11">Кривая появится после завершения первого прогноза</text>`;
+    }
+
+    // Sub-tab visibility
+    document.querySelectorAll('[data-hist-tab]').forEach(b => b.classList.toggle('on', b.dataset.histTab === state.histSubTab));
+    document.getElementById('histListPane').style.display = state.histSubTab === 'list' ? 'flex' : 'none';
+    document.getElementById('histAnalyticsPane').style.display = state.histSubTab === 'analytics' ? 'flex' : 'none';
+    document.getElementById('histLedgerPane').style.display = state.histSubTab === 'ledger' ? 'flex' : 'none';
+
+    // Sub-tab 1: Filtered list
+    document.getElementById('histStatusFilters').innerHTML = [
+      ['ALL', 'Все'], ['WON', 'Верные'], ['LOST', 'Неверные'], ['REFUNDED', 'Возврат']
+    ].map(([id, lbl]) => `<button type="button" class="chip-btn ${state.histStatusFilter === id ? 'on' : ''}" data-hst="${id}">${lbl}</button>`).join('');
+
+    document.getElementById('histDirFilters').innerHTML = [
+      ['ALL', 'Все типы'], ['HIGHER', '↑ Выше'], ['CORRIDOR', '⇄ Коридор'], ['LOWER', '↓ Ниже']
+    ].map(([id, lbl]) => `<button type="button" class="chip-btn ${state.histDirFilter === id ? 'on' : ''}" data-hdir="${id}">${lbl}</button>`).join('');
+
+    const filtered = h.map((item, origIdx) => ({ item, origIdx })).filter(({ item }) => {
+      if (state.histStatusFilter !== 'ALL' && item.status !== state.histStatusFilter) return false;
+      if (state.histDirFilter !== 'ALL' && item.direction !== state.histDirFilter) return false;
+      return true;
+    });
+
+    const list = document.getElementById('historyList');
+    if (filtered.length === 0) {
+      list.innerHTML = `<div class="card" style="text-align:center;padding:20px;color:#94a3b8;font-size:11.5px;">Нет прогнозов по фильтру. Откройте 30-секундный прогноз на вкладке «График», чтобы увидеть расчёт и аудит-карточку здесь.</div>`;
+    } else {
+      list.innerHTML = filtered.map(({ item: f, origIdx }) => {
+        const inst = getInst(f.symbol);
+        const col = f.status === 'WON' ? '#10b981' : f.status === 'LOST' ? '#ef4444' : '#cbd5e1';
+        const dirTxt = f.direction === 'HIGHER' ? '↑ Выше' : f.direction === 'LOWER' ? '↓ Ниже' : '⇄ Коридор';
+        return `<button type="button" class="card" data-audit-idx="${origIdx}" style="width:100%;text-align:left;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-size:12.5px;font-weight:800;">${f.symbol} · ${dirTxt} · ${f.durationSec < 60 ? f.durationSec + 'с' : (f.durationSec / 60) + 'м'}</div>
+              <div class="mono tabular" style="font-size:10.5px;color:#94a3b8;margin-top:2px;">${f.p0.toFixed(inst.dec)} → ${f.pEnd.toFixed(inst.dec)}</div>
+            </div>
+            <div style="text-align:right;" class="tabular">
+              <div style="font-size:13px;font-weight:900;color:${col};">${f.netDelta > 0 ? '+' : ''}${f.netDelta} б.</div>
+              <div style="font-size:10px;color:#64748b;">${f.status}</div>
+            </div>
+          </div>
+        </button>`;
+      }).join('');
+    }
+
+    // Sub-tab 2: Analytics breakdown
+    let bestStreak = 0, curStreak = 0, totalStaked = 0;
+    [...h].reverse().forEach(f => {
+      totalStaked += f.stake;
+      if (f.status === 'WON') { curStreak++; if (curStreak > bestStreak) bestStreak = curStreak; }
+      else if (f.status === 'LOST') curStreak = 0;
+    });
+    let peak = pts[0] || 10000, maxDd = 0;
+    pts.forEach(v => { if (v > peak) peak = v; if (peak - v > maxDd) maxDd = peak - v; });
+    const roi = totalStaked > 0 ? Math.round((net / totalStaked) * 1000) / 10 : null;
+
+    const dirRows = ['HIGHER', 'CORRIDOR', 'LOWER'].map(d => {
+      const sub = h.filter(x => x.direction === d);
+      const w = sub.filter(x => x.status === 'WON').length;
+      const dn = Math.round(sub.reduce((a, x) => a + x.netDelta, 0) * 100) / 100;
+      const p = sub.length > 0 ? Math.round((w / sub.length) * 100) : 0;
+      const lbl = d === 'HIGHER' ? '↑ Выше' : d === 'LOWER' ? '↓ Ниже' : '⇄ Коридор';
+      return `<div style="margin-bottom:7px;" class="tabular">
+        <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;">
+          <strong>${lbl} (${sub.length})</strong>
+          <span style="color:#94a3b8;">${sub.length ? p + '% верных' : 'нет сделок'} · <strong style="color:${dn >= 0 ? '#10b981' : '#ef4444'}">${dn > 0 ? '+' : ''}${dn} б.</strong></span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${p}%;background:${p >= 55.6 ? '#10b981' : '#3b82f6'};"></div></div>
+      </div>`;
+    }).join('');
+
+    const symMap = {};
+    h.forEach(f => {
+      if (!symMap[f.symbol]) symMap[f.symbol] = { sym: f.symbol, n: 0, w: 0, net: 0 };
+      symMap[f.symbol].n++; if (f.status === 'WON') symMap[f.symbol].w++;
+      symMap[f.symbol].net = Math.round((symMap[f.symbol].net + f.netDelta) * 100) / 100;
+    });
+    const symRows = Object.values(symMap).sort((a, b) => b.n - a.n).map(r =>
+      `<div style="display:flex;justify-content:space-between;background:#0b1120;border:1px solid #1e293b;border-radius:9px;padding:7px 9px;font-size:11px;margin-bottom:5px;" class="tabular">
+        <span><strong>${r.sym}</strong> <span style="color:#94a3b8;margin-left:5px;">${r.w}/${r.n} (${Math.round((r.w / r.n) * 100)}%)</span></span>
+        <strong style="color:${r.net >= 0 ? '#10b981' : '#ef4444'}">${r.net > 0 ? '+' : ''}${r.net} б.</strong>
+      </div>`
+    ).join('') || '<div style="font-size:11px;color:#64748b;">Появится после первого завершённого прогноза.</div>';
+
+    document.getElementById('histAnalyticsPane').innerHTML = `
+      <div class="kpi-grid tabular">
+        <div class="kpi-card"><div style="font-size:10px;color:#94a3b8;">Лучшая серия</div><div class="kpi-val" style="color:#10b981;">${bestStreak}</div><div style="font-size:9.5px;color:#64748b;">верных подряд</div></div>
+        <div class="kpi-card"><div style="font-size:10px;color:#94a3b8;">Макс. просадка</div><div class="kpi-val" style="color:#ef4444;">−${Math.round(maxDd).toLocaleString('ru-RU')}</div><div style="font-size:9.5px;color:#64748b;">от пика баланса</div></div>
+        <div class="kpi-card"><div style="font-size:10px;color:#94a3b8;">Факт. EV (ROI)</div><div class="kpi-val" style="color:${roi === null ? '#cbd5e1' : roi >= 0 ? '#10b981' : '#fcd34d'};">${roi !== null ? (roi > 0 ? '+' : '') + roi + '%' : '—'}</div><div style="font-size:9.5px;color:#64748b;">при 50%: −10%</div></div>
+      </div>
+      <div class="card"><div style="font-size:12px;font-weight:800;margin-bottom:8px;">По типам прогноза</div>${dirRows}</div>
+      <div class="card"><div style="font-size:12px;font-weight:800;margin-bottom:8px;">По инструментам</div>${symRows}</div>
+    `;
+
+    // Sub-tab 3: Append-only Ledger
+    const bal = getBalance();
+    const sum = Math.round(state.ledger.reduce((a, e) => a + e.delta, 0) * 100) / 100;
+    const opNames = { INITIAL_GRANT: 'Стартовый баланс', DEBIT_STAKE: 'Открытие прогноза', CREDIT_PAYOUT: 'Выплата (верный)', REFUND_STAKE: 'Возврат', BALANCE_RESET: 'Сброс баланса' };
+    document.getElementById('histLedgerPane').innerHTML = `
+      <div class="card" style="border-color:rgba(16,185,129,0.45);background:rgba(6,78,59,0.22);display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+        <strong style="color:#6ee7b7;">✓ Append-only журнал (сверка целостности)</strong>
+        <span class="mono tabular" style="color:#a7f3d0;font-weight:800;">${bal === sum ? 'OK' : 'ERR'} · ${bal.toLocaleString('ru-RU')} б.</span>
+      </div>
+      ${[...state.ledger].reverse().map(e => `
+        <div class="card" style="padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;" class="tabular">
+          <div style="min-width:0;">
+            <div style="font-weight:800;">#${e.id} · ${opNames[e.opType] || e.opType}</div>
+            <div style="font-size:10px;color:#94a3b8;">${e.note}</div>
+            <div class="mono" style="font-size:9.5px;color:#64748b;">${new Date(e.ts).toLocaleString('ru-RU')}</div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;" class="tabular">
+            <div style="font-weight:900;color:${e.delta >= 0 ? '#10b981' : '#ef4444'};">${e.delta > 0 ? '+' : ''}${e.delta.toLocaleString('ru-RU')} б.</div>
+            <div class="mono" style="font-size:10px;color:#94a3b8;">Баланс: ${e.balanceAfter.toLocaleString('ru-RU')}</div>
+          </div>
+        </div>
+      `).join('')}
+    `;
+  }
+
+  function renderChat() {
+    const unread = state.chat.filter(m => m.senderRole === 'MANAGER' && m.status !== 'READ').length;
+    const b = document.getElementById('badgeChat');
+    b.textContent = String(unread);
+    b.classList.toggle('show', unread > 0);
+    const dbChat = document.getElementById('drawerBadgeChat');
+    if (dbChat) { dbChat.textContent = String(unread); dbChat.classList.toggle('show', unread > 0); }
+
+    const list = document.getElementById('chatList');
+    const deliveredHtml = state.chat.map(m => {
+      const mine = m.senderRole === 'USER';
+      const tm = new Date(m.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      const attHtml = m.attachment
+        ? `<img src="${m.attachment}" alt="Фото" style="max-width:100%;max-height:170px;border-radius:10px;display:block;margin-bottom:5px;" /><div style="font-size:9px;opacity:0.75;margin-bottom:3px;">EXIF очищен</div>`
+        : '';
+      const ticks = mine ? (m.status === 'READ' ? ' ✓✓' : ' ✓') : '';
+      return `<div class="msg-row ${mine ? 'mine' : 'other'}">
+        <div class="msg-bubble">
+          ${!mine ? `<div style="font-size:10px;font-weight:800;color:#a5b4fc;margin-bottom:2px;">${m.senderName}</div>` : ''}
+          ${attHtml}
+          <div>${m.text.replace(/</g, '&lt;')}</div>
+          <div class="msg-meta tabular">${tm}${ticks}</div>
+        </div>
+      </div>`;
+    }).join('');
+    const queuedHtml = state.chatOfflineQueue.map(q => `
+      <div class="msg-row mine">
+        <div class="msg-bubble" style="background:rgba(30,58,138,0.75);border:1px solid rgba(59,130,246,0.5);">
+          ${q.attachment ? `<img src="${q.attachment}" alt="Фото" style="max-width:100%;max-height:140px;border-radius:10px;opacity:0.8;margin-bottom:4px;" />` : ''}
+          <div>${q.text.replace(/</g, '&lt;')}</div>
+          <div class="msg-meta" style="color:#fde68a;">⏳ В очереди (отправится при появлении сети)</div>
+        </div>
+      </div>
+    `).join('');
+    list.innerHTML = deliveredHtml + queuedHtml;
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function flushOfflineChatQueue() {
+    if (state.qa.offline || state.chatOfflineQueue.length === 0) return;
+    const count = state.chatOfflineQueue.length;
+    while (state.chatOfflineQueue.length > 0) {
+      const q = state.chatOfflineQueue.shift();
+      state.chat.push({ ...q, status: 'DELIVERED', ts: Date.now() });
+    }
+    renderChat();
+    playSound('chat');
+    showToast(`Отправлено из офлайн-очереди: ${count}`, 'ok');
+  }
+
+  function renderCabinet() {
+    const bal = getBalance();
+    const locked = getLocked();
+    document.getElementById('cabBalance').textContent = bal.toLocaleString('ru-RU') + ' б.';
+    document.getElementById('cabLocked').textContent = 'В активных: ' + locked.toLocaleString('ru-RU') + ' б.';
+    document.getElementById('cabLedgerCount').textContent = 'Операций в ledger: ' + state.ledger.length;
+
+    const pill = document.getElementById('cabStatusPill');
+    pill.textContent = state.qa.blocked ? 'Заблокирован' : 'Активен';
+    pill.className = 'pill ' + (state.qa.blocked ? 'pill-down' : 'pill-up');
+
+    document.getElementById('qaStaleBtn').className = 'btn-sec' + (state.qa.stale ? ' on-warn' : '');
+    document.getElementById('qaClosedBtn').className = 'btn-sec' + (state.qa.closed ? ' on-err' : '');
+    document.getElementById('qaOfflineBtn').className = 'btn-sec' + (state.qa.offline ? ' on-err' : '');
+    document.getElementById('qaBlockBtn').className = 'btn-sec' + (state.qa.blocked ? ' on-err' : '');
+
+    const ledgerSum = Math.round(state.ledger.reduce((a, e) => a + e.delta, 0) * 100) / 100;
+    const overview = {
+      endpoint: 'GET /api/v1/manager/users/usr-demo-001/overview',
+      auth: 'MANAGER + 2FA (TOTP)',
+      user: { id: 'usr-demo-001', status: state.qa.blocked ? 'BLOCKED' : 'ACTIVE' },
+      balance: bal,
+      ledgerReconciliationSum: ledgerSum,
+      ledgerIntegrityOk: bal === ledgerSum,
+      activeForecastsCount: state.activeForecasts.length,
+      settledHistoryCount: state.history.length,
+      manipulationEndpoints: 'NONE (котировки и исходы неизменяемы)'
+    };
+    document.getElementById('mgrJsonPre').textContent = JSON.stringify(overview, null, 2);
+  }
+
+  function renderInstrumentModal() {
+    const cats = [
+      ['ALL', 'Все'],
+      ['FAV', `★ Избранное (${state.favorites.length})`],
+      ['Валюта', 'Валюта'],
+      ['Металл', 'Металлы'],
+      ['24/7', '24/7']
+    ];
+    document.getElementById('instCatFilters').innerHTML = cats.map(([id, lbl]) =>
+      `<button type="button" class="chip-btn ${state.instCat === id ? 'on' : ''}" data-inst-cat="${id}">${lbl}</button>`
+    ).join('');
+
+    const q = state.instSearch.trim().toLowerCase();
+    const list = INSTRUMENTS.filter(inst => {
+      if (state.instCat === 'FAV' && !state.favorites.includes(inst.symbol)) return false;
+      if (state.instCat !== 'ALL' && state.instCat !== 'FAV' && inst.cls !== state.instCat) return false;
+      if (q && !inst.symbol.toLowerCase().includes(q) && !inst.label.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    document.getElementById('instPickerList').innerHTML = list.map(inst => {
+      const t = state.ticks[inst.symbol];
+      const chg = ((t.mid - t.openRef) / t.openRef) * 100;
+      const sel = inst.symbol === state.symbol;
+      const fav = state.favorites.includes(inst.symbol);
+      const spPips = Math.round((t.spread / inst.pip) * 10) / 10;
+      return `<div class="card" style="display:flex;align-items:center;gap:6px;padding:8px 10px;border-color:${sel ? '#3b82f6' : '#23314d'};background:${sel ? 'rgba(37,99,235,0.16)' : '#131c31'};">
+        <button type="button" class="star-btn ${fav ? 'fav' : ''}" data-fav-sym="${inst.symbol}" title="Избранное">${fav ? '★' : '☆'}</button>
+        <button type="button" data-pick-sym="${inst.symbol}" style="flex:1;display:flex;justify-content:space-between;align-items:center;text-align:left;min-width:0;">
+          <div style="min-width:0;">
+            <div style="font-size:13px;font-weight:800;">${inst.symbol} <span class="pill pill-muted" style="margin-left:4px;">${inst.cls}</span></div>
+            <div style="font-size:11px;color:#94a3b8;margin-top:2px;">${inst.label}</div>
+            <div style="font-size:9.5px;color:#64748b;">${inst.src} · спред ${spPips} п.</div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;" class="mono tabular">
+            <div style="font-size:13.5px;font-weight:800;">${t.mid.toFixed(inst.dec)}</div>
+            <div style="font-size:11px;font-weight:700;color:${chg >= 0 ? '#10b981' : '#ef4444'};">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</div>
+          </div>
+        </button>
+      </div>`;
+    }).join('') || `<div style="text-align:center;padding:18px;font-size:11.5px;color:#64748b;">Ничего не найдено</div>`;
+  }
+
+  // Event Wiring
+  function setupUI() {
+    // Duration pills
+    const durGrid = document.getElementById('durGrid');
+    durGrid.innerHTML = DURATIONS.map(d =>
+      `<button type="button" class="dur-btn ${d.sec === state.durationSec ? 'on' : ''}" data-dur="${d.sec}">${d.short}</button>`
+    ).join('');
+    durGrid.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-dur]');
+      if (!b) return;
+      state.durationSec = Number(b.dataset.dur);
+      durGrid.querySelectorAll('.dur-btn').forEach(x => x.classList.toggle('on', Number(x.dataset.dur) === state.durationSec));
+      document.getElementById('durLabel').textContent = DURATIONS.find(d => d.sec === state.durationSec).label;
+      if (state.direction === 'CORRIDOR') refreshCorridor();
+      updateForecastTicket();
+    });
+
+    // Direction buttons
+    document.querySelectorAll('.dir-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.direction = btn.dataset.dir;
+        document.querySelectorAll('.dir-btn').forEach(x => x.classList.toggle('on', x.dataset.dir === state.direction));
+        if (state.direction === 'CORRIDOR') refreshCorridor();
+        else drawChart();
+        updateForecastTicket();
+      });
+    });
+
+    // Stake presets & input
+    document.getElementById('stakeInput').addEventListener('input', updateForecastTicket);
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pct = Number(btn.dataset.pct);
+        const val = Math.max(10, Math.floor((getBalance() * pct) / 10) * 10);
+        document.getElementById('stakeInput').value = String(val);
+        updateForecastTicket();
+      });
+    });
+
+    document.getElementById('refreshCorBtn').addEventListener('click', refreshCorridor);
+
+    // Place forecast (with optional confirmation sheet)
+    function executeForecast(stake) {
+      if (state.submitting || getDisabledReason()) return;
+      if (stake < 10 || stake > getBalance()) return;
+
+      state.submitting = true;
+      updateForecastTicket();
+
+      const t = state.ticks[state.symbol];
+      let p0 = t.mid, lower = null, upper = null;
+      if (state.direction === 'CORRIDOR') {
+        const q = state.corridorQuote || computeCorridorQuote(state.symbol, state.durationSec);
+        p0 = q.p0; lower = q.lower; upper = q.upper;
+      }
+
+      const now = Date.now();
+      const forecast = {
+        id: 'f-' + now,
+        symbol: state.symbol,
+        direction: state.direction,
+        stake,
+        durationSec: state.durationSec,
+        p0, lower, upper,
+        entryTickId: t.tickId,
+        openedAt: now,
+        expiresAt: now + state.durationSec * 1000
+      };
+      appendLedger('DEBIT_STAKE', -stake, `Прогноз ${state.symbol} (${state.direction})`);
+      state.activeForecasts.unshift(forecast);
+      playSound('open');
+
+      setTimeout(() => {
+        state.submitting = false;
+        updateHeaderAndBanners();
+        renderActiveForecasts();
+        renderHistory();
+        renderCabinet();
+        drawChart();
+        showToast(`Прогноз открыт: ${state.symbol} (${stake} б., ${state.durationSec < 60 ? state.durationSec + 'с' : (state.durationSec / 60) + 'м'})`, 'info');
+      }, 150);
+    }
+
+    let pendingStakeConfirm = 0;
+    document.getElementById('submitBtn').addEventListener('click', () => {
+      if (state.submitting || getDisabledReason()) return;
+      const stake = Math.round((Number(document.getElementById('stakeInput').value) || 0) * 100) / 100;
+      if (stake < 10 || stake > getBalance()) return;
+      if (!state.settings.confirm) {
+        executeForecast(stake);
+        return;
+      }
+      pendingStakeConfirm = stake;
+      const inst = getInst(state.symbol);
+      const t = state.ticks[state.symbol];
+      const durLbl = DURATIONS.find(d => d.sec === state.durationSec).label;
+      const dirTxt = state.direction === 'HIGHER' ? '↑ Выше' : state.direction === 'LOWER' ? '↓ Ниже' : '⇄ Коридор';
+      const ret = Math.round(stake * (1 + PAYOUT_K) * 100) / 100;
+      const refStr = state.direction === 'CORRIDOR' && state.corridorQuote
+        ? `[${state.corridorQuote.lower.toFixed(inst.dec)}; ${state.corridorQuote.upper.toFixed(inst.dec)}]`
+        : t.mid.toFixed(inst.dec);
+      document.getElementById('confirmBody').innerHTML = `
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Инструмент:</span><strong>${state.symbol}</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Направление и срок:</span><strong>${dirTxt} · ${durLbl}</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Ориентир цены:</span><span class="mono">${refStr}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Сумма → Возврат:</span><strong style="color:#10b981;">${stake.toLocaleString('ru-RU')} б. → ${ret.toLocaleString('ru-RU')} б.</strong></div>
+        <div style="display:flex;justify-content:space-between;padding-top:5px;border-top:1px solid #23314d;"><span style="color:#94a3b8;">Порог безубыточности:</span><strong style="color:#fcd34d;">pₘᵢₙ = 55,6%</strong></div>
+      `;
+      document.getElementById('confirmModal').classList.add('show');
+    });
+    const closeConf = () => document.getElementById('confirmModal').classList.remove('show');
+    document.getElementById('closeConfirmModal').addEventListener('click', closeConf);
+    document.getElementById('cancelConfirmBtn').addEventListener('click', closeConf);
+    document.getElementById('confirmModal').addEventListener('click', (e) => { if (e.target.id === 'confirmModal') closeConf(); });
+    document.getElementById('okConfirmBtn').addEventListener('click', () => { closeConf(); executeForecast(pendingStakeConfirm); });
+
+    // Timeframes & chart controls (Candles/Line, EMA, BB, RSI, Zoom, Crosshair)
+    document.getElementById('tfGroup').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-tf]');
+      if (!b) return;
+      state.timeframe = b.dataset.tf;
+      document.querySelectorAll('#tfGroup .chip-btn').forEach(x => x.classList.toggle('on', x.dataset.tf === state.timeframe));
+      drawChart();
+    });
+    document.getElementById('chartTypeBtn').addEventListener('click', (e) => {
+      state.chartType = state.chartType === 'candles' ? 'line' : 'candles';
+      e.currentTarget.textContent = state.chartType === 'candles' ? 'Свечи' : 'Линия';
+      drawChart();
+    });
+    document.getElementById('emaToggleBtn').addEventListener('click', (e) => {
+      state.showEma = !state.showEma;
+      e.currentTarget.classList.toggle('ema-on', state.showEma);
+      drawChart();
+    });
+    document.getElementById('bbToggleBtn').addEventListener('click', (e) => {
+      state.showBb = !state.showBb;
+      e.currentTarget.classList.toggle('bb-on', state.showBb);
+      drawChart();
+    });
+    document.getElementById('rsiToggleBtn').addEventListener('click', (e) => {
+      state.showRsi = !state.showRsi;
+      e.currentTarget.classList.toggle('rsi-on', state.showRsi);
+      setTimeout(drawChart, 20);
+    });
+    document.getElementById('zoomInBtn').addEventListener('click', () => {
+      state.zoomCount = Math.max(14, state.zoomCount - 12);
+      drawChart();
+    });
+    document.getElementById('zoomOutBtn').addEventListener('click', () => {
+      state.zoomCount = Math.min(130, state.zoomCount + 12);
+      drawChart();
+    });
+    document.getElementById('zoomResetBtn').addEventListener('click', () => {
+      state.zoomCount = 68;
+      state.panOffset = 0;
+      drawChart();
+    });
+
+    // Horizontal Support/Resistance Levels & Price Alerts
+    document.getElementById('lvlToggleBtn').addEventListener('click', () => {
+      state.levelsBarOpen = !state.levelsBarOpen;
+      if (state.levelsBarOpen) {
+        const inst = getInst(state.symbol);
+        const inp = document.getElementById('levelPriceInput');
+        if (inp) inp.value = state.ticks[state.symbol].mid.toFixed(inst.dec);
+      }
+      renderLevelsBar();
+    });
+    document.getElementById('levelAlertOptBtn').addEventListener('click', (e) => {
+      state.levelAlertOpt = !state.levelAlertOpt;
+      e.currentTarget.classList.toggle('lvl-on', state.levelAlertOpt);
+      e.currentTarget.textContent = state.levelAlertOpt ? '🔔 Алерт' : '— Линия';
+    });
+    document.getElementById('levelForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('levelPriceInput');
+      const price = Number(String(inp.value).replace(',', '.'));
+      if (!Number.isFinite(price) || price <= 0) return;
+      const cur = state.ticks[state.symbol].mid;
+      state.levels.unshift({
+        id: 'lvl-' + Date.now() + '-' + Math.floor(Math.random() * 999),
+        symbol: state.symbol,
+        price,
+        alertEnabled: state.levelAlertOpt,
+        triggered: false,
+        initialSide: cur >= price ? 'above' : 'below'
+      });
+      state.levelsBarOpen = false;
+      renderLevelsBar();
+      drawChart();
+      const inst = getInst(state.symbol);
+      showToast(
+        state.levelAlertOpt
+          ? `🔔 Алерт ${state.symbol} установлен на ${price.toFixed(inst.dec)}`
+          : `Уровень ${state.symbol} добавлен на ${price.toFixed(inst.dec)}`,
+        'ok'
+      );
+    });
+    document.getElementById('levelChipsWrap').addEventListener('click', (e) => {
+      const tgl = e.target.closest('[data-lvl-toggle]');
+      if (tgl) {
+        const lvl = state.levels.find(l => l.id === tgl.dataset.lvlToggle);
+        if (lvl) { lvl.alertEnabled = !lvl.alertEnabled; lvl.triggered = false; renderLevelsBar(); drawChart(); }
+        return;
+      }
+      const del = e.target.closest('[data-lvl-del]');
+      if (del) {
+        state.levels = state.levels.filter(l => l.id !== del.dataset.lvlDel);
+        renderLevelsBar();
+        drawChart();
+      }
+    });
+
+    // Native Two-Finger Pinch-to-Zoom + 1-Finger Pan & Crosshair + Mouse Wheel Zoom
+    const priceCanvas = document.getElementById('priceCanvas');
+    let pinchStartDist = 0;
+    let pinchStartZoom = state.zoomCount;
+    let panDragActive = false;
+    let panStartX = 0;
+    let panStartOffset = 0;
+
+    function updateHoverFromClientX(clientX) {
+      const rect = priceCanvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const plotW = rect.width - 68;
+      const bars = getAggregatedCandles();
+      const stepX = plotW / (bars.length + 2);
+      const idx = Math.round((x - 6) / stepX - 0.5);
+      state.hoverBarIdx = (idx >= 0 && idx < bars.length) ? idx : null;
+      drawChart();
+    }
+
+    priceCanvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 1.16 : 0.86;
+      state.zoomCount = Math.max(14, Math.min(130, Math.round(state.zoomCount * factor)));
+      drawChart();
+    }, { passive: false });
+
+    priceCanvas.addEventListener('mousedown', (e) => {
+      panDragActive = true;
+      panStartX = e.clientX;
+      panStartOffset = state.panOffset;
+    });
+    window.addEventListener('mouseup', () => { panDragActive = false; });
+    priceCanvas.addEventListener('mousemove', (e) => {
+      if (panDragActive) {
+        const rect = priceCanvas.getBoundingClientRect();
+        const stepX = Math.max(2, (rect.width - 68) / (state.zoomCount + 2));
+        const deltaBars = Math.round((e.clientX - panStartX) / stepX);
+        state.panOffset = Math.max(0, panStartOffset + deltaBars);
+      }
+      updateHoverFromClientX(e.clientX);
+    });
+    priceCanvas.addEventListener('mouseleave', () => {
+      panDragActive = false;
+      state.hoverBarIdx = null;
+      drawChart();
+    });
+
+    priceCanvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const t1 = e.touches[0], t2 = e.touches[1];
+        pinchStartDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        pinchStartZoom = state.zoomCount;
+        panDragActive = false;
+        state.hoverBarIdx = null;
+      } else if (e.touches.length === 1) {
+        pinchStartDist = 0;
+        panDragActive = true;
+        panStartX = e.touches[0].clientX;
+        panStartOffset = state.panOffset;
+        updateHoverFromClientX(e.touches[0].clientX);
+      }
+    }, { passive: false });
+
+    priceCanvas.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2 && pinchStartDist > 0) {
+        e.preventDefault();
+        const t1 = e.touches[0], t2 = e.touches[1];
+        const curDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        if (curDist > 6) {
+          const ratio = pinchStartDist / curDist;
+          state.zoomCount = Math.max(14, Math.min(130, Math.round(pinchStartZoom * ratio)));
+          drawChart();
+        }
+      } else if (e.touches.length === 1 && panDragActive) {
+        const dx = e.touches[0].clientX - panStartX;
+        if (Math.abs(dx) > 6) {
+          e.preventDefault();
+          const rect = priceCanvas.getBoundingClientRect();
+          const stepX = Math.max(2, (rect.width - 68) / (state.zoomCount + 2));
+          state.panOffset = Math.max(0, panStartOffset + Math.round(dx / stepX));
+        }
+        updateHoverFromClientX(e.touches[0].clientX);
+      }
+    }, { passive: false });
+
+    priceCanvas.addEventListener('touchend', (e) => {
+      if (e.touches.length < 2) pinchStartDist = 0;
+      if (e.touches.length === 0) {
+        panDragActive = false;
+        state.hoverBarIdx = null;
+        drawChart();
+      }
+    });
+
+    // Watchlist quick strip clicks
+    document.getElementById('watchlistStrip').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-wl-sym]');
+      if (!b) return;
+      state.symbol = b.dataset.wlSym;
+      state.hoverBarIdx = null;
+      state.panOffset = 0;
+      if (state.direction === 'CORRIDOR') refreshCorridor();
+      updateHeaderAndBanners();
+      renderLevelsBar();
+      drawChart();
+    });
+
+    // Instrument picker modal (Search + Category + Star Favorites)
+    document.getElementById('openInstPicker').addEventListener('click', () => {
+      renderInstrumentModal();
+      document.getElementById('instModal').classList.add('show');
+    });
+    document.getElementById('closeInstModal').addEventListener('click', () => document.getElementById('instModal').classList.remove('show'));
+    document.getElementById('instSearchInp').addEventListener('input', (e) => {
+      state.instSearch = e.target.value;
+      renderInstrumentModal();
+    });
+    document.getElementById('instCatFilters').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-inst-cat]');
+      if (!b) return;
+      state.instCat = b.dataset.instCat;
+      renderInstrumentModal();
+    });
+    document.getElementById('instModal').addEventListener('click', (e) => {
+      if (e.target.id === 'instModal') e.currentTarget.classList.remove('show');
+      const favBtn = e.target.closest('[data-fav-sym]');
+      if (favBtn) {
+        const sym = favBtn.dataset.favSym;
+        if (state.favorites.includes(sym)) state.favorites = state.favorites.filter(s => s !== sym);
+        else state.favorites.push(sym);
+        renderInstrumentModal();
+        renderWatchlistStrip();
+        return;
+      }
+      const pick = e.target.closest('[data-pick-sym]');
+      if (pick) {
+        state.symbol = pick.dataset.pickSym;
+        state.hoverBarIdx = null;
+        state.panOffset = 0;
+        document.getElementById('instModal').classList.remove('show');
+        if (state.direction === 'CORRIDOR') refreshCorridor();
+        updateHeaderAndBanners();
+        renderLevelsBar();
+        drawChart();
+      }
+    });
+
+    // Active forecast jump
+    document.getElementById('activeList').addEventListener('click', (e) => {
+      const c = e.target.closest('[data-jump-sym]');
+      if (!c) return;
+      state.symbol = c.dataset.jumpSym;
+      updateHeaderAndBanners();
+      drawChart();
+    });
+
+    // Signals tab events
+    document.getElementById('sigSymFilters').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-sig-sym]');
+      if (!b) return;
+      state.sigFilterSym = b.dataset.sigSym;
+      renderSignals();
+    });
+    document.getElementById('signalsList').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-open-sym]');
+      if (!b) return;
+      state.symbol = b.dataset.openSym;
+      state.durationSec = Number(b.dataset.openDur);
+      state.direction = b.dataset.openDir;
+      durGrid.querySelectorAll('.dur-btn').forEach(x => x.classList.toggle('on', Number(x.dataset.dur) === state.durationSec));
+      document.getElementById('durLabel').textContent = DURATIONS.find(d => d.sec === state.durationSec).label;
+      document.querySelectorAll('.dir-btn').forEach(x => x.classList.toggle('on', x.dataset.dir === state.direction));
+      switchTab('chart');
+      if (state.direction === 'CORRIDOR') refreshCorridor();
+      updateHeaderAndBanners();
+      drawChart();
+      showToast(`Открыт ${state.symbol} — проверьте условия и подтвердите прогноз вручную`, 'info');
+    });
+
+    // History sub-tabs, filters, audit modal & CSV export
+    document.getElementById('histSubTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-hist-tab]');
+      if (!b) return;
+      state.histSubTab = b.dataset.histTab;
+      renderHistory();
+    });
+    document.getElementById('histStatusFilters').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-hst]');
+      if (!b) return;
+      state.histStatusFilter = b.dataset.hst;
+      renderHistory();
+    });
+    document.getElementById('histDirFilters').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-hdir]');
+      if (!b) return;
+      state.histDirFilter = b.dataset.hdir;
+      renderHistory();
+    });
+    document.getElementById('historyList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-audit-idx]');
+      if (!btn) return;
+      const f = state.history[Number(btn.dataset.auditIdx)];
+      if (!f) return;
+      const inst = getInst(f.symbol);
+      document.getElementById('auditTitle').textContent = `Карточка расчёта · ${f.symbol}`;
+      document.getElementById('auditBody').innerHTML = `
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Статус:</span><strong>${f.status}</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Тип и сумма:</span><span>${f.direction} · ${f.stake} б. (k=0.80)</span></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Цена входа P₀:</span><span class="mono">${f.p0.toFixed(inst.dec)} (тик #${f.entryTickId})</span></div>
+        ${f.direction === 'CORRIDOR' ? `<div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Границы [L; U]:</span><span class="mono" style="color:#93c5fd;">[${f.lower.toFixed(inst.dec)}; ${f.upper.toFixed(inst.dec)}]</span></div>` : ''}
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Цена расчёта P_end:</span><span class="mono">${f.pEnd.toFixed(inst.dec)} (тик #${f.settlementTickId})</span></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Открыт UTC:</span><span class="mono" style="font-size:10.5px;">${new Date(f.openedAt).toISOString()}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Расчёт UTC:</span><span class="mono" style="font-size:10.5px;">${new Date(f.settledAt).toISOString()}</span></div>
+        <div style="display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid #23314d;"><strong>Итог в журнале:</strong><strong style="color:${f.netDelta >= 0 ? '#10b981' : '#ef4444'};">${f.netDelta > 0 ? '+' : ''}${f.netDelta} б.</strong></div>
+      `;
+      document.getElementById('auditModal').classList.add('show');
+    });
+    document.getElementById('closeAuditModal').addEventListener('click', () => document.getElementById('auditModal').classList.remove('show'));
+    document.getElementById('auditModal').addEventListener('click', (e) => { if (e.target.id === 'auditModal') e.currentTarget.classList.remove('show'); });
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      if (state.history.length === 0) { showToast('Нет завершённых прогнозов для экспорта', 'info'); return; }
+      const rows = ['Symbol,Direction,Stake,P0,PEnd,Status,NetDelta,OpenedUTC'];
+      state.history.forEach(f => rows.push(`${f.symbol},${f.direction},${f.stake},${f.p0},${f.pEnd},${f.status},${f.netDelta},${new Date(f.openedAt).toISOString()}`));
+      const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'opciya-history.csv'; a.click();
+      showToast('Файл opciya-history.csv сформирован', 'ok');
+    });
+
+    // Chat events
+    document.getElementById('toggleMgrSimBtn').addEventListener('click', () => {
+      document.getElementById('mgrSimBar').classList.toggle('show');
+    });
+    document.getElementById('mgrReplySend').addEventListener('click', () => {
+      const inp = document.getElementById('mgrReplyInput');
+      if (!inp.value.trim()) return;
+      state.chat.forEach(m => { if (m.senderRole === 'USER') m.status = 'READ'; });
+      state.chat.push({
+        id: 'm-' + Date.now(), senderRole: 'MANAGER', senderName: 'Руководитель проекта',
+        text: inp.value.trim(), attachment: null, status: 'READ', ts: Date.now()
+      });
+      inp.value = '';
+      renderChat();
+    });
+    document.getElementById('chatAttachBtn').addEventListener('click', () => document.getElementById('chatFileInput').click());
+    document.getElementById('chatFileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) { showToast('Файл больше 5 МБ', 'err'); return; }
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        const ratio = Math.min(1, 900 / Math.max(img.width, img.height));
+        c.width = Math.round(img.width * ratio); c.height = Math.round(img.height * ratio);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        state.pendingAtt = c.toDataURL('image/jpeg', 0.82);
+        URL.revokeObjectURL(url);
+        document.getElementById('pendingAttRow').style.display = 'flex';
+      };
+      img.src = url;
+    });
+    document.getElementById('clearAttBtn').addEventListener('click', () => {
+      state.pendingAtt = null;
+      document.getElementById('pendingAttRow').style.display = 'none';
+    });
+    document.getElementById('chatForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('chatInput');
+      if (!inp.value.trim() && !state.pendingAtt) return;
+      const msgObj = {
+        id: 'u-' + Date.now(), senderRole: 'USER', senderName: 'Игорь',
+        text: inp.value.trim(), attachment: state.pendingAtt, status: 'DELIVERED', ts: Date.now()
+      };
+      if (state.qa.offline) {
+        state.chatOfflineQueue.push(msgObj);
+        showToast('Нет сети — сообщение добавлено в офлайн-очередь', 'info');
+      } else {
+        state.chat.push(msgObj);
+      }
+      inp.value = ''; state.pendingAtt = null;
+      document.getElementById('pendingAttRow').style.display = 'none';
+      renderChat();
+    });
+
+    // Cabinet actions & Settings toggles
+    document.querySelectorAll('[data-toggle-setting]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.toggleSetting;
+        state.settings[key] = !state.settings[key];
+        if (key === 'sound' && state.settings.sound) playSound('open');
+        if (key === 'confirm') showToast(state.settings.confirm ? 'Окно подтверждения прогноза включено' : 'Включён быстрый 1-тап', 'info');
+        renderWatchlistStrip();
+        renderModeAndMenuControls();
+      });
+    });
+    document.querySelectorAll('[data-risk-limit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const v = Number(btn.dataset.riskLimit);
+        state.settings.dailyRiskLimit = v > 0 ? v : null;
+        updateHeaderAndBanners();
+        showToast(v > 0 ? `Учебный стоп-лимит: −${v.toLocaleString('ru-RU')} б.` : 'Учебный стоп-лимит отключён', 'info');
+      });
+    });
+    document.getElementById('resetBalBtn').addEventListener('click', () => {
+      if (state.activeForecasts.length > 0) {
+        showToast('Дождитесь завершения активных прогнозов перед сбросом', 'err'); return;
+      }
+      const delta = Math.round((10000 - getBalance()) * 100) / 100;
+      appendLedger('BALANCE_RESET', delta, 'Сброс до 10 000 б. (история сохранена)');
+      updateHeaderAndBanners(); renderHistory(); renderCabinet();
+      showToast('Баланс сброшен до 10 000 б. (история сохранена)', 'ok');
+    });
+    document.getElementById('qaStaleBtn').addEventListener('click', () => { state.qa.stale = !state.qa.stale; updateHeaderAndBanners(); renderCabinet(); });
+    document.getElementById('qaClosedBtn').addEventListener('click', () => { state.qa.closed = !state.qa.closed; updateHeaderAndBanners(); renderCabinet(); });
+    document.getElementById('qaOfflineBtn').addEventListener('click', () => {
+      state.qa.offline = !state.qa.offline;
+      updateHeaderAndBanners();
+      renderCabinet();
+      if (!state.qa.offline) flushOfflineChatQueue();
+    });
+    document.getElementById('qaBlockBtn').addEventListener('click', () => { state.qa.blocked = !state.qa.blocked; updateHeaderAndBanners(); renderCabinet(); });
+    document.getElementById('inspectMgrBtn').addEventListener('click', () => { renderCabinet(); showToast('Сверка Manager API обновлена', 'ok'); });
+
+    // Bottom nav & Slide-out Drawer Menu
+    function setMenuOpen(open) {
+      state.menuOpen = Boolean(open);
+      document.getElementById('drawerBackdrop').classList.toggle('open', state.menuOpen);
+      document.getElementById('menuToggleBtn').classList.toggle('active', state.menuOpen);
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+      document.querySelectorAll('.drawer-nav-btn').forEach(b => b.classList.toggle('on', b.dataset.drawerTab === tab));
+      if (tab === 'chart') setTimeout(drawChart, 20);
+      if (tab === 'signals') renderSignals();
+      if (tab === 'history') renderHistory();
+      if (tab === 'chat') {
+        state.chat.forEach(m => { if (m.senderRole === 'MANAGER') m.status = 'READ'; });
+        renderChat();
+      }
+      if (tab === 'cabinet') renderCabinet();
+    }
+    document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+    document.querySelectorAll('.drawer-nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        switchTab(btn.dataset.drawerTab);
+        setMenuOpen(false);
+      });
+    });
+
+    document.getElementById('menuToggleBtn').addEventListener('click', () => setMenuOpen(!state.menuOpen));
+    document.getElementById('closeDrawerBtn').addEventListener('click', () => setMenuOpen(false));
+    document.getElementById('drawerBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'drawerBackdrop') setMenuOpen(false);
+    });
+
+    // Mode switcher: Учебный / Реальный (заглушка — ничего не делает)
+    document.querySelectorAll('[data-app-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.appMode;
+        if (next === state.appMode) return;
+        state.appMode = next;
+        updateHeaderAndBanners();
+        renderCabinet();
+        if (next === 'REAL_STUB') {
+          showToast('Реальный режим: заглушка (ничего не делает)', 'info');
+        } else {
+          showToast('Включён учебный режим · виртуальные баллы', 'ok');
+        }
+      });
+    });
+
+    // Menu layout switcher: Нижнее меню / Только боковое (☰)
+    document.querySelectorAll('[data-menu-layout]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.menuLayout;
+        if (next === state.menuLayout) return;
+        state.menuLayout = next;
+        renderModeAndMenuControls();
+        setTimeout(drawChart, 30);
+        showToast(next === 'drawer' ? 'Нижнее меню скрыто — навигация через ☰' : 'Нижнее меню включено', 'info');
+      });
+    });
+
+    // Theme toggle (Dark AMOLED / Light Daylight)
+    document.querySelectorAll('[data-toggle-theme]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        renderModeAndMenuControls();
+        drawChart();
+        showToast(state.theme === 'light' ? 'Включена светлая (дневная) тема' : 'Включена тёмная AMOLED-тема', 'info');
+      });
+    });
+
+    // Education & Interactive EV Calculator Modal
+    document.querySelectorAll('[data-open-edu]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setMenuOpen(false);
+        updateEduCalculator();
+        document.getElementById('eduModal').classList.add('show');
+      });
+    });
+    document.getElementById('closeEduModal').addEventListener('click', () => {
+      document.getElementById('eduModal').classList.remove('show');
+    });
+    document.getElementById('eduModal').addEventListener('click', (e) => {
+      if (e.target.id === 'eduModal') e.currentTarget.classList.remove('show');
+    });
+    document.getElementById('eduTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-edu-tab]');
+      if (!b) return;
+      const t = b.dataset.eduTab;
+      document.querySelectorAll('#eduTabs .edu-tab-btn').forEach(x => x.classList.toggle('on', x.dataset.eduTab === t));
+      document.getElementById('eduPaneCalc').style.display = t === 'calc' ? 'block' : 'none';
+      document.getElementById('eduPaneGuide').style.display = t === 'guide' ? 'flex' : 'none';
+    });
+    ['eduAccRange', 'eduStakeInp', 'eduCountInp'].forEach(id => {
+      document.getElementById(id).addEventListener('input', updateEduCalculator);
+    });
+
+    // 4-Digit Android PIN Lock Setup / Unlock
+    document.getElementById('cabPinSetupBtn').addEventListener('click', () => openPinOverlay('setup'));
+    document.getElementById('cabPinLockBtn').addEventListener('click', () => openPinOverlay('unlock'));
+    document.getElementById('cabPinClearBtn').addEventListener('click', () => {
+      state.pinCode = null;
+      renderModeAndMenuControls();
+      showToast('PIN-блокировка отключена', 'info');
+    });
+    document.getElementById('drawerPinBtn').addEventListener('click', () => {
+      setMenuOpen(false);
+      openPinOverlay(state.pinCode ? 'unlock' : 'setup');
+    });
+    document.getElementById('pinCancelBtn').addEventListener('click', () => {
+      if (state.pinMode === 'setup') document.getElementById('pinOverlay').classList.remove('show');
+    });
+    document.getElementById('pinResetLink').addEventListener('click', () => {
+      state.pinCode = null;
+      document.getElementById('pinOverlay').classList.remove('show');
+      renderModeAndMenuControls();
+      showToast('Локальный PIN-код сброшен', 'info');
+    });
+    document.getElementById('pinBackBtn').addEventListener('click', () => {
+      state.pinBuffer = state.pinBuffer.slice(0, -1);
+      renderPinDots();
+    });
+    document.getElementById('pinKeypad').addEventListener('click', (e) => {
+      const k = e.target.closest('[data-pin-key]');
+      if (!k || state.pinBuffer.length >= 4) return;
+      document.getElementById('pinErr').textContent = '';
+      state.pinBuffer += k.dataset.pinKey;
+      renderPinDots();
+      if (state.pinBuffer.length === 4) {
+        if (state.pinMode === 'setup') {
+          state.pinCode = state.pinBuffer;
+          setTimeout(() => {
+            document.getElementById('pinOverlay').classList.remove('show');
+            renderModeAndMenuControls();
+            showToast('PIN-код (4 цифры) установлен', 'ok');
+          }, 120);
+        } else if (state.pinBuffer === state.pinCode) {
+          setTimeout(() => {
+            document.getElementById('pinOverlay').classList.remove('show');
+            showToast('Экран разблокирован', 'ok');
+          }, 120);
+        } else {
+          document.getElementById('pinErr').textContent = 'Неверный PIN-код. Попробуйте ещё раз.';
+          setTimeout(() => { state.pinBuffer = ''; renderPinDots(); }, 320);
+        }
+      }
+    });
+
+    // Desktop frame width switcher
+    document.getElementById('toggleFrameBtn').addEventListener('click', (e) => {
+      const shell = document.getElementById('appShell');
+      const wide = shell.classList.toggle('wide');
+      e.currentTarget.textContent = wide ? 'Вид Android' : 'На весь экран';
+      setTimeout(drawChart, 40);
+    });
+
+    window.addEventListener('resize', () => { if (state.activeTab === 'chart') drawChart(); });
+  }
+
+  // Boot
+  initMarketData();
+  setupUI();
+  updateHeaderAndBanners();
+  renderSignals();
+  renderHistory();
+  renderChat();
+  renderCabinet();
+  setTimeout(drawChart, 30);
+
+  // Smooth countdown & market tick loops
+  setInterval(stepMarket, 1000);
+  setInterval(() => {
+    if (state.activeForecasts.length > 0) renderActiveForecasts();
+    if (state.direction === 'CORRIDOR') renderCorridorBox();
+  }, 200);
+})();
+</script>
+</body>
+</html>

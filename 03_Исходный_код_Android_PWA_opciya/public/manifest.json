@@ -1,0 +1,19 @@
+{
+  "name": "Опция — Учебный тренажёр прогнозов",
+  "short_name": "Опция",
+  "description": "Мобильный учебный тренажёр прогнозирования рыночных котировок на виртуальных баллах",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B1120",
+  "theme_color": "#0B1120",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

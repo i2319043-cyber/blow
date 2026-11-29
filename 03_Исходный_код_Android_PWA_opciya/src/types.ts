@@ -1,0 +1,224 @@
+export type Direction = 'HIGHER' | 'LOWER' | 'CORRIDOR';
+export type ForecastStatus = 'OPEN' | 'SETTLING' | 'WON' | 'LOST' | 'REFUNDED' | 'VOIDED';
+export type FeedMode = 'LIVE_FREE' | 'DEMO_SIM';
+export type InstrumentFeedStatus = 'ONLINE' | 'STALE' | 'CLOSED';
+export type UserRole = 'USER' | 'MANAGER';
+export type UserStatus = 'ACTIVE' | 'BLOCKED';
+export type LedgerOpType =
+  | 'INITIAL_GRANT'
+  | 'DEBIT_STAKE'
+  | 'CREDIT_PAYOUT'
+  | 'REFUND_STAKE'
+  | 'BALANCE_RESET';
+
+export interface InstrumentConfig {
+  symbol: string;
+  label: string;
+  assetClass: 'FX' | 'METAL' | 'CRYPTO';
+  sourceLabel: string;
+  decimals: number;
+  tickSize: number;
+  pipSize: number;
+  payoutK: number;
+  corridorEnabled: boolean;
+  krakenSymbol?: string;
+  krakenRestPair?: string;
+  basePrice: number;
+  baseSpread: number;
+  baseVol1m: number;
+}
+
+export interface MarketTick {
+  tickId: number;
+  symbol: string;
+  ts: number; // UTC ms
+  bid: number;
+  ask: number;
+  mid: number;
+  spread: number;
+  source: string;
+  status: InstrumentFeedStatus;
+  changePct24h: number;
+}
+
+export interface Candle {
+  time: number; // UTC seconds (start of bucket)
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  closed: boolean;
+}
+
+export interface CorridorQuote {
+  quoteId: string;
+  symbol: string;
+  durationSec: number;
+  p0: number;
+  lower: number;
+  upper: number;
+  halfWidthPips: number;
+  sigmaT: number;
+  qVal: number;
+  algoVersion: string;
+  createdAt: number;
+  expiresAt: number;
+  ttlMs: number;
+  available: boolean;
+  unavailableReason?: string;
+}
+
+export interface Forecast {
+  id: string;
+  clientRequestId: string;
+  userId: string;
+  symbol: string;
+  direction: Direction;
+  stake: number;
+  payoutK: number;
+  durationSec: number;
+  p0: number;
+  lowerBound: number | null;
+  upperBound: number | null;
+  entryTickId: number;
+  openedAt: number;
+  expiresAt: number;
+  pEnd: number | null;
+  settlementTickId: number | null;
+  settledAt: number | null;
+  status: ForecastStatus;
+  payoutAmount: number;
+  netDelta: number;
+  feedMode: FeedMode;
+  algoVersion?: string;
+}
+
+export interface LedgerEntry {
+  id: number;
+  userId: string;
+  opType: LedgerOpType;
+  delta: number;
+  balanceAfter: number;
+  refForecastId: string | null;
+  idempotencyKey: string;
+  note: string;
+  createdAt: number;
+}
+
+export interface SignalStats {
+  strategyCode: string;
+  strategyVersion: string;
+  symbol: string;
+  durationSec: number;
+  total: number;
+  wins: number;
+  losses: number;
+  refunds: number;
+  enoughData: boolean; // N >= 50
+  minSampleRequired: number;
+  winRatePct: number | null;
+  wilsonLowPct: number | null;
+  wilsonHighPct: number | null;
+  breakevenPct: number;
+  periodLabel: string;
+}
+
+export interface MarketSignal {
+  id: string;
+  strategyCode: 'TREND_UP_V1' | 'TREND_DOWN_V1' | 'MEAN_REV_V1' | 'RANGE_FLAT_V1';
+  strategyName: string;
+  strategyVersion: string;
+  symbol: string;
+  direction: Direction;
+  durationSec: number;
+  timeframe: string;
+  entryPrice: number;
+  lowerBound: number | null;
+  upperBound: number | null;
+  reasonText: string;
+  indicators: Record<string, number>;
+  publishedAt: number;
+  ttlUntil: number;
+  expiresAt: number;
+  outcome: 'PENDING' | 'WON' | 'LOST' | 'REFUNDED' | 'VOIDED';
+  pEnd: number | null;
+  stats: SignalStats;
+}
+
+export interface ChatAttachment {
+  id: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  exifStripped: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  threadUserId: string;
+  senderId: string;
+  senderRole: UserRole;
+  senderName: string;
+  bodyText: string;
+  clientMsgId: string;
+  attachment: ChatAttachment | null;
+  status: 'SENT' | 'DELIVERED' | 'READ';
+  createdAt: number;
+  readAt: number | null;
+}
+
+export interface UserSession {
+  id: string;
+  deviceName: string;
+  ip: string;
+  createdAt: number;
+  lastSeenAt: number;
+  current: boolean;
+}
+
+export interface UserAccount {
+  id: string;
+  displayName: string;
+  contact: string;
+  role: UserRole;
+  status: UserStatus;
+  blockReason: string | null;
+  consent152FzAt: number;
+  eduModeAcceptedAt: number;
+  createdAt: number;
+}
+
+export interface AdminAuditEntry {
+  id: number;
+  actorId: string;
+  actorName: string;
+  actionType: 'USER_BLOCK' | 'USER_UNBLOCK' | 'VIEW_PROFILE' | 'CHAT_REPLY';
+  targetUserId: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface SystemStatus {
+  feedMode: FeedMode;
+  krakenConnected: boolean;
+  forceStale: boolean;
+  forceClosed: boolean;
+  serverTimeUtc: number;
+  freeSourcesSummary: string;
+}
+
+export const DURATION_OPTIONS: { sec: number; label: string; short: string }[] = [
+  { sec: 30, label: '30 сек', short: '30с' },
+  { sec: 60, label: '1 мин', short: '1м' },
+  { sec: 180, label: '3 мин', short: '3м' },
+  { sec: 300, label: '5 мин', short: '5м' },
+  { sec: 900, label: '15 мин', short: '15м' },
+  { sec: 1800, label: '30 мин', short: '30м' },
+  { sec: 3600, label: '1 час', short: '1ч' },
+  { sec: 7200, label: '2 часа', short: '2ч' },
+  { sec: 14400, label: '4 часа', short: '4ч' },
+  { sec: 21600, label: '6 часов', short: '6ч' },
+];
+
+export const INITIAL_VIRTUAL_BALANCE = 10000;
+export const DEFAULT_PAYOUT_K = 0.8;

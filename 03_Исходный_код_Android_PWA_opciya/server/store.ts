@@ -1,0 +1,531 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { v4 as uuidv4 } from 'uuid';
+import {
+  AdminAuditEntry,
+  ChatAttachment,
+  ChatMessage,
+  Forecast,
+  INITIAL_VIRTUAL_BALANCE,
+  LedgerEntry,
+  LedgerOpType,
+  MarketSignal,
+  UserAccount,
+  UserRole,
+  UserSession,
+  UserStatus,
+} from '../src/types.js';
+
+const DATA_DIR = path.resolve(process.cwd(), 'server/data');
+const STORE_PATH = path.join(DATA_DIR, 'store.json');
+
+interface PersistedData {
+  users: UserAccount[];
+  sessions: Record<string, UserSession[]>;
+  ledger: LedgerEntry[];
+  forecasts: Forecast[];
+  signals: MarketSignal[];
+  chatMessages: ChatMessage[];
+  auditLog: AdminAuditEntry[];
+  nextLedgerId: number;
+  nextAuditId: number;
+}
+
+class AppStore {
+  private data: PersistedData;
+  private saveTimer: NodeJS.Timeout | null = null;
+
+  constructor() {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(STORE_PATH)) {
+      try {
+        const raw = fs.readFileSync(STORE_PATH, 'utf-8');
+        this.data = JSON.parse(raw) as PersistedData;
+        if (!Array.isArray(this.data.users) || this.data.users.length === 0) {
+          this.data = this.createInitialData();
+        }
+      } catch {
+        this.data = this.createInitialData();
+      }
+    } else {
+      this.data = this.createInitialData();
+      this.persistNow();
+    }
+  }
+
+  private createInitialData(): PersistedData {
+    const now = Date.now();
+    const defaultUserId = 'usr-demo-001';
+    const secondUserId = 'usr-demo-002';
+
+    const users: UserAccount[] = [
+      {
+        id: defaultUserId,
+        displayName: 'Игорь (Учебный профиль)',
+        contact: 'igor@opciya.local',
+        role: 'USER',
+        status: 'ACTIVE',
+        blockReason: null,
+        consent152FzAt: now - 3600_000 * 24,
+        eduModeAcceptedAt: now - 3600_000 * 24,
+        createdAt: now - 3600_000 * 24,
+      },
+      {
+        id: secondUserId,
+        displayName: 'Алексей С.',
+        contact: 'alexey@opciya.local',
+        role: 'USER',
+        status: 'ACTIVE',
+        blockReason: null,
+        consent152FzAt: now - 3600_000 * 48,
+        eduModeAcceptedAt: now - 3600_000 * 48,
+        createdAt: now - 3600_000 * 48,
+      },
+    ];
+
+    const ledger: LedgerEntry[] = [
+      {
+        id: 1,
+        userId: defaultUserId,
+        opType: 'INITIAL_GRANT',
+        delta: INITIAL_VIRTUAL_BALANCE,
+        balanceAfter: INITIAL_VIRTUAL_BALANCE,
+        refForecastId: null,
+        idempotencyKey: `init:${defaultUserId}`,
+        note: 'Стартовый учебный баланс виртуальных баллов',
+        createdAt: now - 3600_000 * 24,
+      },
+      {
+        id: 2,
+        userId: secondUserId,
+        opType: 'INITIAL_GRANT',
+        delta: INITIAL_VIRTUAL_BALANCE,
+        balanceAfter: INITIAL_VIRTUAL_BALANCE,
+        refForecastId: null,
+        idempotencyKey: `init:${secondUserId}`,
+        note: 'Стартовый учебный баланс виртуальных баллов',
+        createdAt: now - 3600_000 * 48,
+      },
+    ];
+
+    const chatMessages: ChatMessage[] = [
+      {
+        id: uuidv4(),
+        threadUserId: defaultUserId,
+        senderId: 'mgr-001',
+        senderRole: 'MANAGER',
+        senderName: 'Руководитель проекта',
+        bodyText:
+          'Добро пожаловать в тренажёр «Опция»! Здесь можно отрабатывать прогнозы «Выше», «Ниже» и «Коридор» на виртуальных баллах по бесплатным рыночным котировкам. Если появятся вопросы по графикам, сигналам или расчётам — пишите прямо в этот чат.',
+        clientMsgId: 'welcome-msg-1',
+        attachment: null,
+        status: 'DELIVERED',
+        createdAt: now - 600_000,
+        readAt: null,
+      },
+    ];
+
+    return {
+      users,
+      sessions: {
+        [defaultUserId]: [
+          {
+            id: 'sess-android-1',
+            deviceName: 'Android PWA · Chrome Mobile',
+            ip: '127.0.0.1',
+            createdAt: now - 1800_000,
+            lastSeenAt: now,
+            current: true,
+          },
+        ],
+      },
+      ledger,
+      forecasts: [],
+      signals: [],
+      chatMessages,
+      auditLog: [],
+      nextLedgerId: 3,
+      nextAuditId: 1,
+    };
+  }
+
+  private scheduleSave() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.persistNow();
+    }, 300);
+  }
+
+  public persistNow() {
+    try {
+      fs.writeFileSync(STORE_PATH, JSON.stringify(this.data, null, 2), 'utf-8');
+    } catch (err) {
+      console.error('[store] save error:', err);
+    }
+  }
+
+  public getUsers(): UserAccount[] {
+    return this.data.users;
+  }
+
+  public getUser(userId: string): UserAccount | undefined {
+    return this.data.users.find((u) => u.id === userId);
+  }
+
+  public getDefaultUser(): UserAccount {
+    return this.data.users[0];
+  }
+
+  public registerOrLogin(displayName: string, contact: string): UserAccount {
+    const cleanContact = contact.trim().toLowerCase();
+    const existing = this.data.users.find((u) => u.contact.toLowerCase() === cleanContact);
+    if (existing) {
+      if (displayName.trim()) existing.displayName = displayName.trim();
+      this.scheduleSave();
+      return existing;
+    }
+    const now = Date.now();
+    const user: UserAccount = {
+      id: `usr-${uuidv4().slice(0, 8)}`,
+      displayName: displayName.trim() || 'Участник',
+      contact: cleanContact,
+      role: 'USER',
+      status: 'ACTIVE',
+      blockReason: null,
+      consent152FzAt: now,
+      eduModeAcceptedAt: now,
+      createdAt: now,
+    };
+    this.data.users.push(user);
+    this.data.sessions[user.id] = [
+      {
+        id: `sess-${uuidv4().slice(0, 8)}`,
+        deviceName: 'Android PWA · Текущее устройство',
+        ip: '127.0.0.1',
+        createdAt: now,
+        lastSeenAt: now,
+        current: true,
+      },
+    ];
+    this.appendLedger(
+      user.id,
+      'INITIAL_GRANT',
+      INITIAL_VIRTUAL_BALANCE,
+      null,
+      `init:${user.id}`,
+      'Стартовый учебный баланс виртуальных баллов',
+    );
+    this.addChatMessage(
+      user.id,
+      'mgr-001',
+      'MANAGER',
+      'Руководитель проекта',
+      `Здравствуйте, ${user.displayName}! Добро пожаловать в учебный тренажёр «Опция». На ваш баланс начислено 10 000 виртуальных баллов.`,
+      `welcome:${user.id}`,
+      null,
+    );
+    this.scheduleSave();
+    return user;
+  }
+
+  public getSessions(userId: string): UserSession[] {
+    return this.data.sessions[userId] || [];
+  }
+
+  public revokeOtherSessions(userId: string): { sessions: UserSession[]; revokedCount: number } {
+    const all = this.data.sessions[userId] || [];
+    const kept = all.filter((s) => s.current);
+    const revokedCount = Math.max(0, all.length - kept.length);
+    this.data.sessions[userId] = kept;
+    this.scheduleSave();
+    return { sessions: kept, revokedCount };
+  }
+
+  /**
+   * Append-only ledger invariant: balance is ALWAYS SUM(delta) across immutable records.
+   * Existing ledger entries are NEVER updated or deleted.
+   */
+  public getBalance(userId: string): number {
+    const sum = this.data.ledger
+      .filter((e) => e.userId === userId)
+      .reduce((acc, e) => acc + e.delta, 0);
+    return Math.round(sum * 100) / 100;
+  }
+
+  public getLockedStake(userId: string): number {
+    const sum = this.data.forecasts
+      .filter((f) => f.userId === userId && (f.status === 'OPEN' || f.status === 'SETTLING'))
+      .reduce((acc, f) => acc + f.stake, 0);
+    return Math.round(sum * 100) / 100;
+  }
+
+  public getLedger(userId: string): LedgerEntry[] {
+    return this.data.ledger
+      .filter((e) => e.userId === userId)
+      .sort((a, b) => b.id - a.id);
+  }
+
+  public appendLedger(
+    userId: string,
+    opType: LedgerOpType,
+    delta: number,
+    refForecastId: string | null,
+    idempotencyKey: string,
+    note: string,
+  ): LedgerEntry {
+    const existing = this.data.ledger.find(
+      (e) => e.userId === userId && e.idempotencyKey === idempotencyKey,
+    );
+    if (existing) return existing;
+
+    const current = this.getBalance(userId);
+    const roundedDelta = Math.round(delta * 100) / 100;
+    const balanceAfter = Math.round((current + roundedDelta) * 100) / 100;
+    if (balanceAfter < 0) {
+      throw new Error('INSUFFICIENT_BALANCE');
+    }
+
+    const entry: LedgerEntry = {
+      id: this.data.nextLedgerId++,
+      userId,
+      opType,
+      delta: roundedDelta,
+      balanceAfter,
+      refForecastId,
+      idempotencyKey,
+      note,
+      createdAt: Date.now(),
+    };
+    this.data.ledger.push(entry);
+    this.scheduleSave();
+    return entry;
+  }
+
+  public resetBalance(userId: string): { balance: number; entry: LedgerEntry } {
+    const activeCount = this.data.forecasts.filter(
+      (f) => f.userId === userId && (f.status === 'OPEN' || f.status === 'SETTLING'),
+    ).length;
+    if (activeCount > 0) {
+      throw new Error('ACTIVE_FORECASTS_EXIST');
+    }
+    const current = this.getBalance(userId);
+    const delta = Math.round((INITIAL_VIRTUAL_BALANCE - current) * 100) / 100;
+    const entry = this.appendLedger(
+      userId,
+      'BALANCE_RESET',
+      delta,
+      null,
+      `reset:${userId}:${Date.now()}`,
+      `Сброс виртуального баланса до ${INITIAL_VIRTUAL_BALANCE} б. (история сохранена)`,
+    );
+    return { balance: entry.balanceAfter, entry };
+  }
+
+  public findForecastByClientRequest(userId: string, clientRequestId: string): Forecast | undefined {
+    return this.data.forecasts.find(
+      (f) => f.userId === userId && f.clientRequestId === clientRequestId,
+    );
+  }
+
+  public addForecast(forecast: Forecast): Forecast {
+    this.data.forecasts.push(forecast);
+    this.scheduleSave();
+    return forecast;
+  }
+
+  public getOpenForecasts(userId?: string): Forecast[] {
+    return this.data.forecasts
+      .filter(
+        (f) =>
+          (f.status === 'OPEN' || f.status === 'SETTLING') &&
+          (!userId || f.userId === userId),
+      )
+      .sort((a, b) => a.expiresAt - b.expiresAt);
+  }
+
+  public getUserForecastHistory(userId: string): Forecast[] {
+    return this.data.forecasts
+      .filter((f) => f.userId === userId && f.status !== 'OPEN' && f.status !== 'SETTLING')
+      .sort((a, b) => (b.settledAt || b.openedAt) - (a.settledAt || a.openedAt));
+  }
+
+  public getAllUserForecasts(userId: string): Forecast[] {
+    return this.data.forecasts
+      .filter((f) => f.userId === userId)
+      .sort((a, b) => b.openedAt - a.openedAt);
+  }
+
+  public settleForecast(
+    forecastId: string,
+    status: 'WON' | 'LOST' | 'REFUNDED' | 'VOIDED',
+    pEnd: number,
+    settlementTickId: number,
+  ): { forecast: Forecast; balanceAfter: number } | null {
+    const f = this.data.forecasts.find((item) => item.id === forecastId);
+    if (!f) return null;
+    // Immutable terminal states
+    if (f.status !== 'OPEN' && f.status !== 'SETTLING') return null;
+
+    const now = Date.now();
+    f.status = status;
+    f.pEnd = pEnd;
+    f.settlementTickId = settlementTickId;
+    f.settledAt = now;
+
+    if (status === 'WON') {
+      const payout = Math.round(f.stake * (1 + f.payoutK) * 100) / 100;
+      f.payoutAmount = payout;
+      f.netDelta = Math.round((payout - f.stake) * 100) / 100;
+      this.appendLedger(
+        f.userId,
+        'CREDIT_PAYOUT',
+        payout,
+        f.id,
+        `settle:${f.id}`,
+        `Верный прогноз ${f.symbol} (${f.direction}), начисление ×${(1 + f.payoutK).toFixed(2)}`,
+      );
+    } else if (status === 'REFUNDED' || status === 'VOIDED') {
+      f.payoutAmount = f.stake;
+      f.netDelta = 0;
+      this.appendLedger(
+        f.userId,
+        'REFUND_STAKE',
+        f.stake,
+        f.id,
+        `settle:${f.id}`,
+        status === 'REFUNDED'
+          ? `Равенство цен ${f.symbol} — возврат баллов`
+          : `Превышена задержка котировок ${f.symbol} — возврат баллов`,
+      );
+    } else {
+      f.payoutAmount = 0;
+      f.netDelta = -f.stake;
+    }
+
+    this.scheduleSave();
+    return { forecast: f, balanceAfter: this.getBalance(f.userId) };
+  }
+
+  // Signals (never deleted — immutable telemetry)
+  public getSignals(): MarketSignal[] {
+    return this.data.signals;
+  }
+
+  public setSignals(signals: MarketSignal[]) {
+    this.data.signals = signals;
+    this.scheduleSave();
+  }
+
+  public addSignal(sig: MarketSignal) {
+    this.data.signals.unshift(sig);
+    // Keep memory bounded while retaining deep history for honest stats
+    if (this.data.signals.length > 1500) {
+      this.data.signals = this.data.signals.slice(0, 1500);
+    }
+    this.scheduleSave();
+  }
+
+  // Chat
+  public getChatMessages(threadUserId: string): ChatMessage[] {
+    return this.data.chatMessages
+      .filter((m) => m.threadUserId === threadUserId)
+      .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  public addChatMessage(
+    threadUserId: string,
+    senderId: string,
+    senderRole: UserRole,
+    senderName: string,
+    bodyText: string,
+    clientMsgId: string,
+    attachment: ChatAttachment | null,
+  ): ChatMessage {
+    const existing = this.data.chatMessages.find(
+      (m) => m.senderId === senderId && m.clientMsgId === clientMsgId,
+    );
+    if (existing) return existing;
+
+    const msg: ChatMessage = {
+      id: uuidv4(),
+      threadUserId,
+      senderId,
+      senderRole,
+      senderName,
+      bodyText: bodyText.trim(),
+      clientMsgId,
+      attachment,
+      status: 'DELIVERED',
+      createdAt: Date.now(),
+      readAt: null,
+    };
+    this.data.chatMessages.push(msg);
+    this.scheduleSave();
+    return msg;
+  }
+
+  public markChatRead(threadUserId: string, readerRole: UserRole): number {
+    const now = Date.now();
+    let updated = 0;
+    for (const m of this.data.chatMessages) {
+      if (m.threadUserId === threadUserId && m.senderRole !== readerRole && m.status !== 'READ') {
+        m.status = 'READ';
+        m.readAt = now;
+        updated++;
+      }
+    }
+    if (updated > 0) this.scheduleSave();
+    return updated;
+  }
+
+  // Manager status updates + immutable audit log
+  public setUserStatus(
+    targetUserId: string,
+    status: UserStatus,
+    reason: string,
+    actorId: string,
+    actorName: string,
+  ): UserAccount | null {
+    const u = this.getUser(targetUserId);
+    if (!u) return null;
+    u.status = status;
+    u.blockReason = status === 'BLOCKED' ? reason : null;
+    this.appendAudit(
+      actorId,
+      actorName,
+      status === 'BLOCKED' ? 'USER_BLOCK' : 'USER_UNBLOCK',
+      targetUserId,
+      reason,
+    );
+    this.scheduleSave();
+    return u;
+  }
+
+  public appendAudit(
+    actorId: string,
+    actorName: string,
+    actionType: AdminAuditEntry['actionType'],
+    targetUserId: string,
+    reason: string,
+  ): AdminAuditEntry {
+    const entry: AdminAuditEntry = {
+      id: this.data.nextAuditId++,
+      actorId,
+      actorName,
+      actionType,
+      targetUserId,
+      reason,
+      createdAt: Date.now(),
+    };
+    this.data.auditLog.unshift(entry);
+    this.scheduleSave();
+    return entry;
+  }
+
+  public getAuditLog(): AdminAuditEntry[] {
+    return this.data.auditLog;
+  }
+}
+
+export const store = new AppStore();
