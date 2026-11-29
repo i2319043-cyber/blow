@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.AtlasMira" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:statusBarColor">#02050c</item>
-        <item name="android:navigationBarColor">#02050c</item>
-        <item name="android:windowBackground">#02050c</item>
-        <item name="android:windowFullscreen">false</item>
-    </style>
-</resources>
