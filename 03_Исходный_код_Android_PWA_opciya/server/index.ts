@@ -121,6 +121,13 @@ app.get('/api/v1/instruments', (_req, res) => {
   res.json({ instruments: items, system: getSystemStatus() });
 });
 
+app.get('/api/v1/providers', (_req, res) => {
+  res.json({
+    providers: marketData.providerStates(),
+    feedMode: marketData.feedMode,
+  });
+});
+
 app.get('/api/v1/market/:symbol/candles', (req, res) => {
   const symbol = decodeURIComponent(req.params.symbol);
   const tf = (req.query.tf as '15s' | '1m' | '5m' | '15m' | '1h') || '1m';

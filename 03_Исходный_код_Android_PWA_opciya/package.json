@@ -8,7 +8,8 @@
     "dev:client": "vite",
     "dev": "concurrently -k -n API,WEB -c blue,green \"npm run dev:server\" \"npm run dev:client\"",
     "build": "vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "calibrate:quantiles": "tsx server/tools/calibrateQuantiles.ts"
   },
   "dependencies": {
     "cors": "^2.8.5",

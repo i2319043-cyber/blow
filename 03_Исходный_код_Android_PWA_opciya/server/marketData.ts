@@ -9,6 +9,12 @@ import {
   MarketTick,
 } from '../src/types.js';
 import { getMarketSession, isMarketOpen } from './marketHours.js';
+import {
+  cadenceForSymbol,
+  getProviderForSymbol,
+  PROVIDERS,
+  RefreshCadence,
+} from './providers.js';
 
 /**
  * Контроль «свежести» живого фида.
@@ -65,7 +71,7 @@ export const INSTRUMENTS: InstrumentConfig[] = [
     label: 'Доллар США / Иена',
     assetClass: 'FX',
     sourceLabel: 'ECB Frankfurter · Free',
-    refreshCadence: 'DAILY',
+    refreshCadence: cadenceForSymbol('USD/JPY'),
     decimals: 3,
     tickSize: 0.001,
     pipSize: 0.01,
@@ -160,7 +166,7 @@ export const INSTRUMENTS: InstrumentConfig[] = [
     label: 'Серебро (Spot)',
     assetClass: 'METAL',
     sourceLabel: 'GoldAPI Public · Free',
-    refreshCadence: 'POLL_20S',
+    refreshCadence: cadenceForSymbol('XAG/USD'),
     decimals: 3,
     tickSize: 0.001,
     pipSize: 0.01,
@@ -236,11 +242,23 @@ export class MarketDataHub extends EventEmitter {
     this.ready = true;
     this.lastLiveTickAt = Date.now();
 
+    // Частота обновления инструментов берётся из реестра провайдеров —
+    // единственного места, где описаны источники данных.
+    for (const inst of INSTRUMENTS) {
+      inst.refreshCadence = cadenceForSymbol(inst.symbol);
+      if (!getProviderForSymbol(inst.symbol)) {
+        console.warn(
+          `[marketData] для ${inst.symbol} не зарегистрирован провайдер — используется поток по умолчанию`,
+        );
+      }
+    }
+
     // Seed baseline candles immediately so UI never starts blank
     for (const inst of INSTRUMENTS) {
       this.openPrice24h.set(inst.symbol, inst.basePrice);
       this.demoPrices.set(inst.symbol, inst.basePrice);
-      this.seedSyntheticHistory(inst, inst.basePrice, 240);
+      // 600 минут ≈ 10 часов истории: хватает для оценки стратегий на 5m/15m
+      this.seedSyntheticHistory(inst, inst.basePrice, 600);
       this.recordTick(inst, inst.basePrice - inst.baseSpread / 2, inst.basePrice + inst.baseSpread / 2, inst.sourceLabel, false);
     }
 
@@ -817,6 +835,45 @@ export class MarketDataHub extends EventEmitter {
       maxAge = Math.max(maxAge, now - last.ts);
     }
     return maxAge;
+  }
+
+  /**
+   * Состояние источников данных для API/UI: реестр провайдеров + живой статус.
+   * Никакой бизнес-логики — только описание того, откуда берутся котировки.
+   */
+  public providerStates(): Array<{
+    id: string;
+    label: string;
+    transport: 'WS' | 'REST';
+    cadence: RefreshCadence;
+    description: string;
+    symbols: Array<{ symbol: string; lastTickAgeMs: number | null }>;
+    connected: boolean;
+  }> {
+    const now = Date.now();
+    const krakenConnected =
+      this.krakenWs !== null && this.krakenWs.readyState === WebSocket.OPEN;
+
+    return PROVIDERS.map((p) => {
+      const symbols = p.symbols
+        .filter((sym) => INSTRUMENTS.some((i) => i.symbol === sym))
+        .map((sym) => {
+          const tick = this.latestTicks.get(sym);
+          return { symbol: sym, lastTickAgeMs: tick ? now - tick.ts : null };
+        });
+      return {
+        id: p.id,
+        label: p.label,
+        transport: p.transport,
+        cadence: p.cadence,
+        description: p.description,
+        symbols,
+        connected:
+          p.transport === 'WS'
+            ? krakenConnected
+            : this.feedMode === 'LIVE_FREE' || p.cadence === 'DAILY',
+      };
+    });
   }
 
   public setQaOverrides(opts: { forceStale?: boolean; forceClosed?: boolean }) {

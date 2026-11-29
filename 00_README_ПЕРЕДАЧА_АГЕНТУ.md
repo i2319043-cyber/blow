@@ -309,3 +309,66 @@ curl -s -X POST localhost:5173/api/v1/system/mode -H 'Content-Type: application/
 curl -s localhost:5173/api/v1/instruments       # FX вне сессии → status CLOSED
 ```
 **Проверено:** `tsc` — 0 ошибок, `vite build` — успешно; изолированные тесты: spike-фильтр (4/4 сценария), торговые часы (9/9 кейсов + границы сессии), агрегаты статистики (1600 сигналов), коридор 60с/5м/15м доступен, `corridor-ewma-v1.1`.
+
+---
+
+## 12. Изменения v3.4 — Этап 2, часть 2: сигналы 5m/15m, провайдеры, калибровка квантилей
+
+### 12.1 Сигналы на старших таймфреймах (`server/signalEngine.ts`, `server/marketData.ts`)
+- Глубина синтетического сида базового инструмента поднята 240 → **600 минут** (≈10 ч), чтобы после старта хватало истории для оценки на 5m/15m.
+- `detectRuleAt(...)` получил параметр `horizonSec`: срок сигнала берётся из таймфрейма (5m → 1800 с, 15m → 3600 с), а не жёстко 300/900 с.
+- Добавлен `SignalEngine.HTF = [{ tf: '5m', durationSec: 1800 }, { tf: '15m', durationSec: 3600 }]` и `evaluateHigherTimeframes(symbol, lastClosed1mTime)`:
+  - оценка запускается только на закрытии 1-минутного бара **на границе бакета** (`(t+60) % (minutes·60) === 0`), то есть по факту закрытия 5m/15m свечи;
+  - нужно ≥35 закрытых баров старшего ТФ, иначе оценка пропускается;
+  - кулдаун `durationSec` по ключу `symbol:tf:durationSec` — сигналы не спамятся;
+  - в `reasonText` добавляется суффикс `(5m)` / `(15m)`, в сигнале заполнено поле `timeframe`.
+- Историческая переоценка при старте (`bootstrapSignalHistory`) тоже строит сигналы на 5m/15m с исходом по факту следующего бара.
+- Никаких синтетических сигналов: всё по-прежнему только через `detectRuleAt` на закрытых свечах.
+
+### 12.2 Реестр провайдеров данных (`server/providers.ts` — новый модуль)
+- `MarketDataProvider`: `id`, `label`, `transport` (`WS`/`REST`), `cadence` (`STREAM`/`POLL_20S`/`DAILY`), `symbols`, `description`.
+- Зарегистрированы три бесплатных источника: Kraken Public WS v2 (FX + BTC + XAU через PAXG), ECB Frankfurter (USD/JPY), GoldAPI (XAG/USD).
+- Частота обновления инструментов теперь **берётся из реестра** (`cadenceForSymbol`) — один источник правды вместо дублирования в конфиге инструментов.
+- Новый эндпоинт `GET /api/v1/providers` — реестр + живой статус (`connected`, возраст последнего тика по каждому символу, `feedMode`).
+- Транспорт (WS-подключение, REST-опросы) остаётся в `MarketDataHub`; реестр описывает контракт источника. Добавление нового бесплатного источника = регистрация провайдера + маппинг символов.
+
+### 12.3 Калибровка квантилей `q_p(I, T)` (`server/quantiles.ts`, `server/tools/calibrateQuantiles.ts` — новые модули)
+- Цель по ТЗ: коридор должен накрывать движение цены в **47–53%** случаев; значит `q_p` — медиана нормированного `|движения|`, а не гауссовское 0.6745 «по умолчанию».
+- CLI: `npm run calibrate:quantiles` (или `npx tsx server/tools/calibrateQuantiles.ts --base http://127.0.0.1:3001 --min 300`).
+  - берёт закрытые свечи 15s/1m по всем инструментам;
+  - нормирует движения на горизонтах 30/60/300/900 с на модельную σ;
+  - считает q на обучающей части (60%) и **проверяет попадаемость на отложенной** (40%) с 95% ДИ;
+  - группирует по классу актива (FX / METAL / CRYPTO), пишет `server/calibration/quantiles.json`.
+- Гейт качества: таблица помечается `quality: LIVE` только если `feedMode = LIVE_FREE` **и** все WS-провайдеры реально подключены. Иначе — `DEMO_ONLY`, и движок такие значения **не применяет** (использует гауссов fallback). Переопределение для отладки: `CORRIDOR_ALLOW_DEMO_CALIBRATION=1`.
+- В цитате коридора появились поля `qSource` (`CALIBRATED` / `GAUSS_DEFAULT`) и `quantileVersion` — видно, откуда взялась ширина.
+- Минимальная выборка — 300 наблюдений, разумный диапазон q — 0.35…1.4; вне этого — fallback (а не «подгонка»).
+
+### Как проверить
+
+```bash
+cd 03_Исходный_код_Android_PWA_opciya && npm run typecheck && npm run build && npm run dev
+
+# 1) Сигналы на 5m/15m (после старта историческая переоценка сразу даёт примеры)
+curl -s localhost:5173/api/v1/signals | python3 -c "
+import sys,json,collections; s=json.load(sys.stdin)['signals']
+print(collections.Counter((x['timeframe'], x['durationSec']) for x in s))"
+
+# 2) Реестр провайдеров
+curl -s localhost:5173/api/v1/providers
+
+# 3) Калибровка квантилей (dev-сервер должен быть запущен)
+npm run calibrate:quantiles
+
+# 4) Коридор: видно, какая квантиль применилась
+curl -s -X POST localhost:5173/api/v1/quotes/corridor \
+  -H 'Content-Type: application/json' -d '{"symbol":"EUR/USD","durationSec":300}'
+# → quote.qVal, quote.qSource, quote.quantileVersion
+```
+
+**Проверено на демо-стенде:** `tsc` — 0 ошибок, `vite build` — успешно.
+- Сигналы после чистого старта: 60 шт. — `1m/300с` 25, `1m/900с` 23, **`5m/1800с` 9, `15m/3600с` 3**.
+- `/api/v1/providers`: Kraken `connected=false` (нет сети до Kraken в песочнице), Frankfurt/GoldAPI `connected=true`; частоты у инструментов — `STREAM`×8, `DAILY` (USD/JPY), `POLL_20S` (XAG/USD).
+- Калибровка на демо-сиде: FX `T60` q=0.6916 (тест 49.5% ±3.6 п.п.), `T300` q=0.6794 (50.3% ±3.7 п.п.), `T900` q=0.7091 (54.5% ±3.7 п.п. — вне цели), METAL нестабилен (2 инструмента, ±6.8 п.п.), CRYPTO < 300 наблюдений. Таблица помечена `quality: DEMO_ONLY`, поэтому движок применяет гауссов fallback (`qSource: GAUSS_DEFAULT`) — это ожидаемо и честно.
+- Коридор в `DEMO_SIM`: EUR/USD 60с/300с/900с доступен (hw 0.8/1.8/3.0), 30с недоступен (уже спреда), BTC доступен на всех сроках, XAU только 900с.
+
+**Что осталось для настоящей калибровки:** накопить живую историю с Kraken (сессия ≥ нескольких суток), запустить `npm run calibrate:quantiles` в режиме `LIVE_FREE` с подключённым WS — файл получит `quality: LIVE` и значения сразу начнут применяться без правок кода.

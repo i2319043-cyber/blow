@@ -65,6 +65,10 @@ export interface CorridorQuote {
   halfWidthPips: number;
   sigmaT: number;
   qVal: number;
+  /** Откуда взята квантиль: калибровка по истории или гауссов fallback */
+  qSource?: 'CALIBRATED' | 'GAUSS_DEFAULT';
+  /** Версия таблицы калибровки (для аудита) */
+  quantileVersion?: string;
   algoVersion: string;
   createdAt: number;
   expiresAt: number;

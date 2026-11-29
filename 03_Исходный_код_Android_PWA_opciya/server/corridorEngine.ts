@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { CorridorQuote } from '../src/types.js';
 import { marketData } from './marketData.js';
+import { resolveQuantile } from './quantiles.js';
 
 const ALGO_VERSION = 'corridor-ewma-v1.1';
 const LAMBDA_60M = Math.pow(2, -1 / 60); // ≈ 0.988514
@@ -100,6 +101,7 @@ export class CorridorEngine {
       halfWidthPips: 0,
       sigmaT: 0,
       qVal: 0.6745,
+      qSource: 'GAUSS_DEFAULT',
       algoVersion: ALGO_VERSION,
       createdAt: now,
       expiresAt: now,
@@ -196,8 +198,11 @@ export class CorridorEngine {
       if (shortSigma !== null && shortSigma > sigmaT) sigmaT = shortSigma;
     }
 
-    // Step 5: Empirical quantile calibrated for heavy tails (slightly tighter than Gaussian 0.6745 on short T)
-    const qVal = durationSec <= 60 ? 0.69 : durationSec <= 900 ? 0.6745 : 0.665;
+    // Step 5: эмпирический квантиль q_p(I, T) из оффлайн-калибровки.
+    // Цель — попадаемость 50% (47–53%). Если калибровки нет или выборка мала,
+    // используется гауссов fallback, и это видно в qSource (честно, без подгонки).
+    const quantile = resolveQuantile(inst.assetClass, durationSec);
+    const qVal = quantile.q;
     const h = qVal * sigmaT;
 
     const p0 = tick.mid;
@@ -225,6 +230,8 @@ export class CorridorEngine {
       halfWidthPips,
       sigmaT: Math.round(sigmaT * 1000000) / 10000, // % with 4 decimals
       qVal,
+      qSource: quantile.source,
+      quantileVersion: quantile.version,
       algoVersion: ALGO_VERSION,
       createdAt: now,
       expiresAt: now + ttlMs,

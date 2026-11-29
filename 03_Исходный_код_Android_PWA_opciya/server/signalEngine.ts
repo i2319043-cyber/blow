@@ -118,11 +118,14 @@ export class SignalEngine extends EventEmitter {
       this.bootstrapHistoricalSignals();
     });
 
-    marketData.on('candleClosed', ({ symbol, timeframe }: { symbol: string; timeframe: string }) => {
-      if (timeframe === '1m') {
+    marketData.on(
+      'candleClosed',
+      ({ symbol, timeframe, candle }: { symbol: string; timeframe: string; candle?: Candle }) => {
+        if (timeframe !== '1m') return;
         this.evaluateClosedCandles(symbol);
-      }
-    });
+        if (candle) this.evaluateHigherTimeframes(symbol, candle.time);
+      },
+    );
 
     // Grade expired pending signals every 2 seconds
     setInterval(() => {
@@ -209,6 +212,82 @@ export class SignalEngine extends EventEmitter {
       }
     }
 
+    // Историческая оценка стратегий на старших таймфреймах (5m, 15m)
+    for (const inst of INSTRUMENTS) {
+      for (const cfg of SignalEngine.HTF) {
+        const htfBars = marketData.getCandles(inst.symbol, cfg.tf).filter((b) => b.closed);
+        if (htfBars.length < 40) continue;
+
+        const closes = htfBars.map((b) => b.close);
+        const ema9 = calcEMA(closes, 9);
+        const ema21 = calcEMA(closes, 21);
+        const rsi14 = calcRSI(closes, 14);
+        const bb = calcBollinger(closes, 20, 2);
+        const atr14 = calcATR(htfBars, 14);
+
+        let lastIdx = -10;
+        const tfSec = cfg.minutes * 60;
+        const horizonBars = Math.max(1, Math.round(cfg.durationSec / tfSec));
+
+        for (let i = 32; i < htfBars.length; i++) {
+          if (i - lastIdx < 4) continue;
+          const det = this.detectRuleAt(
+            htfBars,
+            closes,
+            ema9,
+            ema21,
+            rsi14,
+            bb,
+            atr14,
+            i,
+            inst.decimals,
+            cfg.durationSec,
+          );
+          if (!det) continue;
+          lastIdx = i;
+
+          const barTimeMs = htfBars[i].time * 1000;
+          const expiresAt = barTimeMs + det.durationSec * 1000;
+          const lookaheadIdx = i + horizonBars;
+
+          let outcome: MarketSignal['outcome'] = 'PENDING';
+          let pEnd: number | null = null;
+          if (lookaheadIdx < htfBars.length && expiresAt < now) {
+            pEnd = htfBars[lookaheadIdx].close;
+            outcome = this.gradeOutcome(
+              det.direction,
+              htfBars[i].close,
+              pEnd,
+              det.lowerBound,
+              det.upperBound,
+            );
+          }
+
+          generated.push({
+            id: uuidv4(),
+            strategyCode: det.strategyCode,
+            strategyName: det.strategyName,
+            strategyVersion: STRATEGY_VERSION,
+            symbol: inst.symbol,
+            direction: det.direction,
+            durationSec: det.durationSec,
+            timeframe: cfg.tf,
+            entryPrice: htfBars[i].close,
+            lowerBound: det.lowerBound,
+            upperBound: det.upperBound,
+            reasonText: `${det.reasonText} (${cfg.tf})`,
+            indicators: det.indicators,
+            publishedAt: barTimeMs,
+            ttlUntil: barTimeMs + Math.min(60_000, det.durationSec * 250),
+            expiresAt,
+            outcome,
+            pEnd,
+            stats: this.emptyStats(det.strategyCode, inst.symbol, det.durationSec),
+          });
+        }
+      }
+    }
+
     generated.sort((a, b) => b.publishedAt - a.publishedAt);
     store.setSignals(generated);
     this.refreshAllStats();
@@ -267,6 +346,79 @@ export class SignalEngine extends EventEmitter {
     this.emit('signalNew', sig);
   }
 
+  /** Старшие таймфреймы: те же правила на закрытых свечах 5m и 15m */
+  private static readonly HTF: { tf: '5m' | '15m'; minutes: number; durationSec: number }[] = [
+    { tf: '5m', minutes: 5, durationSec: 1800 },
+    { tf: '15m', minutes: 15, durationSec: 3600 },
+  ];
+
+  private evaluateHigherTimeframes(symbol: string, lastClosed1mTime: number) {
+    const inst = marketData.getInstrument(symbol);
+    const tick = marketData.getLatestTick(symbol);
+    if (!inst || !tick || tick.status !== 'ONLINE') return;
+
+    for (const cfg of SignalEngine.HTF) {
+      // Оцениваем только в момент, когда закрылся 1m-бар на границе старшего бакета
+      if ((lastClosed1mTime + 60) % (cfg.minutes * 60) !== 0) continue;
+
+      const bars = marketData.getCandles(symbol, cfg.tf).filter((b) => b.closed);
+      if (bars.length < 35) continue;
+
+      const closes = bars.map((b) => b.close);
+      const ema9 = calcEMA(closes, 9);
+      const ema21 = calcEMA(closes, 21);
+      const rsi14 = calcRSI(closes, 14);
+      const bb = calcBollinger(closes, 20, 2);
+      const atr14 = calcATR(bars, 14);
+
+      const i = bars.length - 1;
+      const det = this.detectRuleAt(
+        bars,
+        closes,
+        ema9,
+        ema21,
+        rsi14,
+        bb,
+        atr14,
+        i,
+        inst.decimals,
+        cfg.durationSec,
+      );
+      if (!det) continue;
+
+      const now = Date.now();
+      const cooldownKey = `${symbol}:${cfg.tf}:${det.durationSec}`;
+      const lastPub = this.lastCooldown.get(cooldownKey) || 0;
+      if (now - lastPub < det.durationSec * 1000) continue;
+      this.lastCooldown.set(cooldownKey, now);
+
+      const sig: MarketSignal = {
+        id: uuidv4(),
+        strategyCode: det.strategyCode,
+        strategyName: det.strategyName,
+        strategyVersion: STRATEGY_VERSION,
+        symbol,
+        direction: det.direction,
+        durationSec: det.durationSec,
+        timeframe: cfg.tf,
+        entryPrice: bars[i].close,
+        lowerBound: det.lowerBound,
+        upperBound: det.upperBound,
+        reasonText: `${det.reasonText} (${cfg.tf})`,
+        indicators: det.indicators,
+        publishedAt: now,
+        ttlUntil: now + Math.min(60_000, det.durationSec * 250),
+        expiresAt: now + det.durationSec * 1000,
+        outcome: 'PENDING',
+        pEnd: null,
+        stats: this.computeStatsFor(det.strategyCode, symbol, det.durationSec),
+      };
+
+      store.addSignal(sig);
+      this.emit('signalNew', sig);
+    }
+  }
+
   private detectRuleAt(
     bars: Candle[],
     closes: number[],
@@ -277,6 +429,7 @@ export class SignalEngine extends EventEmitter {
     atr14: number[],
     i: number,
     decimals: number,
+    horizonSec?: number,
   ): {
     strategyCode: MarketSignal['strategyCode'];
     strategyName: string;
@@ -296,10 +449,10 @@ export class SignalEngine extends EventEmitter {
         strategyCode: 'TREND_UP_V1',
         strategyName: 'Тренд вверх (EMA + RSI)',
         direction: 'HIGHER',
-        durationSec: 300,
+        durationSec: horizonSec ?? 300,
         lowerBound: null,
         upperBound: null,
-        reasonText: `Пересечение EMA(9) вверх над EMA(21) на закрытой 1m свече, RSI(14) = ${rsi14[i].toFixed(1)}`,
+        reasonText: `Пересечение EMA(9) вверх над EMA(21) на закрытой свече, RSI(14) = ${rsi14[i].toFixed(1)}`,
         indicators: { ema9: r(ema9[i]), ema21: r(ema21[i]), rsi14: Number(rsi14[i].toFixed(1)) },
       };
     }
@@ -310,10 +463,10 @@ export class SignalEngine extends EventEmitter {
         strategyCode: 'TREND_DOWN_V1',
         strategyName: 'Тренд вниз (EMA + RSI)',
         direction: 'LOWER',
-        durationSec: 300,
+        durationSec: horizonSec ?? 300,
         lowerBound: null,
         upperBound: null,
-        reasonText: `Пересечение EMA(9) вниз под EMA(21) на закрытой 1m свече, RSI(14) = ${rsi14[i].toFixed(1)}`,
+        reasonText: `Пересечение EMA(9) вниз под EMA(21) на закрытой свече, RSI(14) = ${rsi14[i].toFixed(1)}`,
         indicators: { ema9: r(ema9[i]), ema21: r(ema21[i]), rsi14: Number(rsi14[i].toFixed(1)) },
       };
     }
@@ -324,7 +477,7 @@ export class SignalEngine extends EventEmitter {
         strategyCode: 'MEAN_REV_V1',
         strategyName: 'Возврат к среднему (BB + RSI)',
         direction: 'HIGHER',
-        durationSec: 300,
+        durationSec: horizonSec ?? 300,
         lowerBound: null,
         upperBound: null,
         reasonText: `Возврат цены внутрь нижней полосы Боллинджера (20, 2), RSI(14) = ${rsi14[i].toFixed(1)}`,
@@ -336,7 +489,7 @@ export class SignalEngine extends EventEmitter {
         strategyCode: 'MEAN_REV_V1',
         strategyName: 'Возврат к среднему (BB + RSI)',
         direction: 'LOWER',
-        durationSec: 300,
+        durationSec: horizonSec ?? 300,
         lowerBound: null,
         upperBound: null,
         reasonText: `Возврат цены внутрь верхней полосы Боллинджера (20, 2), RSI(14) = ${rsi14[i].toFixed(1)}`,
@@ -355,7 +508,7 @@ export class SignalEngine extends EventEmitter {
           strategyCode: 'RANGE_FLAT_V1',
           strategyName: 'Коридор / Флэт (BB Width + ATR)',
           direction: 'CORRIDOR',
-          durationSec: 900,
+          durationSec: horizonSec ?? 900,
           lowerBound: r(closes[i] - half),
           upperBound: r(closes[i] + half),
           reasonText: `Низкая волатильность (BB Width ≤ 25-го перцентиля) и горизонтальные EMA(9/21)`,
