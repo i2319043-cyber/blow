@@ -39,6 +39,7 @@ import { ToastItem, ToastLayer } from './components/ToastLayer';
 import { EducationModal } from './components/EducationModal';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { playSound } from './utils/sound';
+import { haptic } from './utils/haptics';
 import {
   clearPinHash,
   migrateLegacyPin,
@@ -325,9 +326,11 @@ export const App: React.FC = () => {
               void api.getHistory().then(setHistoryData).catch(() => {});
               setLedgerCount((c) => c + 1);
               if (f.status === 'WON') {
+                haptic('win');
                 playSound('win', soundEnabledRef.current);
                 notify(`Верный прогноз ${f.symbol}! Начислено +${f.netDelta} б.`, 'ok');
               } else if (f.status === 'LOST') {
+                haptic('lose');
                 playSound('loss', soundEnabledRef.current);
                 notify(`Прогноз ${f.symbol} не оправдался (${f.netDelta} б.)`, 'err');
               } else if (f.status === 'VOIDED') {
@@ -691,6 +694,7 @@ export const App: React.FC = () => {
       });
       setBalance(res.balance);
       setLockedStake(res.lockedStake);
+      haptic('open');
       playSound('open', soundEnabledRef.current);
       notify(
         `Прогноз открыт: ${selectedSymbol} · ${
@@ -703,6 +707,7 @@ export const App: React.FC = () => {
       }
     } catch (err) {
       const e = err as Error & { code?: string };
+      haptic('error');
       notify(e.message, 'err');
       if (e.code === 'QUOTE_SLIPPAGE' || e.code === 'QUOTE_EXPIRED') {
         void fetchCorridorQuote();

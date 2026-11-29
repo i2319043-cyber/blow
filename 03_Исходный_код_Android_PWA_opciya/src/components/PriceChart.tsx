@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { Candle, CorridorQuote, Forecast, MarketTick } from '../types';
+import { CorridorBandPrimitive } from '../chart/corridorBand';
 
 type ChartTimeframe = '15s' | '1m' | '5m' | '15m' | '1h';
 
@@ -131,6 +132,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const bbLowRef = useRef<ISeriesApi<'Line'> | null>(null);
   const rsiRef = useRef<ISeriesApi<'Line'> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  /** Зона коридора + маркер экспирации (custom primitive, не ломает зум) */
+  const corridorBandRef = useRef<CorridorBandPrimitive | null>(null);
   const seriesKindRef = useRef<'candles' | 'line'>('candles');
   // Накопленная «живая» свеча: high/low собираются по всем тикам, а не по последнему REST-снимку
   const liveBarRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(
@@ -330,6 +333,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     chartRef.current = chart;
     mainSeriesRef.current = mainSeries;
+
+    const corridorBand = new CorridorBandPrimitive();
+    mainSeries.attachPrimitive(corridorBand);
+    corridorBandRef.current = corridorBand;
     markersPluginRef.current = markersPlugin;
     ema9Ref.current = ema9;
     ema21Ref.current = ema21;
@@ -466,6 +473,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     seriesKindRef.current = chartType;
     mainSeriesRef.current = main;
+
+    const corridorBand = new CorridorBandPrimitive();
+    main.attachPrimitive(corridorBand);
+    corridorBandRef.current = corridorBand;
     markersPluginRef.current = createSeriesMarkers(
       main as unknown as ISeriesApi<'Candlestick', UTCTimestamp>,
       [],
@@ -716,6 +727,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
     priceLinesRef.current = [];
+
+    // Зона [L; U] заливкой + вертикальный маркер ближайшей экспирации
+    const bandExpiry =
+      activeForecasts
+        .filter((f) => f.symbol === symbol)
+        .map((f) => f.expiresAt)
+        .sort((a, b) => a - b)[0] ?? null;
+    corridorBandRef.current?.setState({
+      upper: showCorridorOverlay && corridorPreview?.available ? corridorPreview.upper : null,
+      lower: showCorridorOverlay && corridorPreview?.available ? corridorPreview.lower : null,
+      expiryTime: bandExpiry ? Math.floor(bandExpiry / 1000) : null,
+    });
 
     if (showCorridorOverlay && corridorPreview?.available) {
       priceLinesRef.current.push(

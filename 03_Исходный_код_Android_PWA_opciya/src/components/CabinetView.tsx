@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { hapticsEnabled, setHapticsEnabled } from '../utils/haptics';
 import {
   User,
   RotateCcw,
@@ -13,6 +14,7 @@ import {
   CheckCircle2,
   Ban,
   Volume2,
+  Activity,
   Download,
   Sliders,
   Sun,
@@ -100,6 +102,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
   const [resetting, setResetting] = useState(false);
   const [mgrOverview, setMgrOverview] = useState<Record<string, unknown> | null>(null);
   const [mgrLoading, setMgrLoading] = useState(false);
+  const [vibro, setVibro] = useState(() => hapticsEnabled());
 
   const handleConfirmReset = async () => {
     setResetting(true);
@@ -234,6 +237,26 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
         </div>
 
         <div className="space-y-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !vibro;
+              setVibro(next);
+              setHapticsEnabled(next);
+            }}
+            className="w-full flex items-center justify-between bg-[#0B1120] border border-slate-800 rounded-xl px-3 py-2 text-xs cursor-pointer"
+          >
+            <span className="flex items-center gap-2 text-slate-200 font-semibold">
+              <Activity className="w-3.5 h-3.5 text-sky-400" />
+              Виброотклик
+            </span>
+            <span
+              className={`text-[11px] font-bold ${vibro ? 'text-emerald-400' : 'text-slate-500'}`}
+            >
+              {vibro ? 'ВКЛ' : 'ВЫКЛ'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleSound}
