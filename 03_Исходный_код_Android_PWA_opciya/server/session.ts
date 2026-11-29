@@ -31,7 +31,13 @@ export interface SessionPayload {
   mfa?: boolean;
 }
 
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 часов
+/**
+ * Access-токен живёт 2 часа: с появлением refresh-ротации (refreshTokens.ts)
+ * длинная сессия больше не нужна — клиент продлевает её без пароля.
+ * env SESSION_TTL_MS позволяет стенду/тестам выставить своё значение.
+ */
+export const SESSION_TTL_MS =
+  Number(process.env.SESSION_TTL_MS) > 0 ? Number(process.env.SESSION_TTL_MS) : 2 * 60 * 60 * 1000;
 
 function b64url(buf: Buffer): string {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

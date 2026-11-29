@@ -23,7 +23,7 @@ import {
 import { corridorEngine } from './corridorEngine.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
-import { rateLimit } from './rateLimit.js';
+import { rateLimit, rateLimitStats } from './rateLimit.js';
 import { sanitizeImage, securityHeaders } from './images.js';
 import {
   authSessionSchema,
@@ -33,18 +33,28 @@ import {
   createForecastSchema,
   managerChatReplySchema,
   managerSessionSchema,
+  refreshTokenSchema,
   managerStatusSchema,
   resetBalanceSchema,
   systemModeSchema,
   validateBody,
 } from './schemas.js';
 import {
+  SESSION_TTL_MS,
   configureSessionSecret,
   issueSessionToken,
   safeEqual,
   tokenFromRequest,
   verifySessionToken,
 } from './session.js';
+import {
+  countActive as countActiveRefreshTokens,
+  issueRefreshToken,
+  revokeAllForUser,
+  revokeRefreshToken,
+  rotateRefreshToken,
+  type RefreshRole,
+} from './refreshTokens.js';
 
 const PORT = Number(process.env.API_PORT || 3001);
 const ALLOWED_DURATIONS = new Set(DURATION_OPTIONS.map((d) => d.sec));
@@ -153,8 +163,44 @@ app.get('/api/v1/health', (_req, res) => {
     mode: 'educational_virtual_points',
     system: getSystemStatus(),
     storage: store.storageInfo(),
+    auth: {
+      accessTtlMinutes: Math.round(SESSION_TTL_MS / 60000),
+      refreshRotation: true,
+      activeRefreshTokens: countActiveRefreshTokens(store.getRefreshTokens()),
+    },
+    /** Где считается лимит: redis (общий для инстансов) или memory (локальный). */
+    rateLimit: rateLimitStats(),
   });
 });
+
+/**
+ * Пара токенов для клиента: короткий access + одноразовый refresh.
+ * Возвращаемая форма одинакова для входа, входа руководителя и обмена,
+ * поэтому клиент разбирает ответ одним кодом.
+ */
+function issueAuthPair(
+  userId: string,
+  role: RefreshRole,
+  mfa: boolean,
+  accessTtlMs?: number,
+): {
+  sessionToken: string;
+  sessionExpiresAt: number;
+  refreshToken: string;
+  refreshExpiresAt: number;
+  role: RefreshRole;
+} {
+  const access = issueSessionToken(userId, role, { mfa, ...(accessTtlMs ? { ttlMs: accessTtlMs } : {}) });
+  const issued = issueRefreshToken({ userId, role, mfa }, store.getRefreshTokens());
+  store.saveRefreshTokens(issued.records);
+  return {
+    sessionToken: access.token,
+    sessionExpiresAt: access.payload.exp,
+    refreshToken: issued.token,
+    refreshExpiresAt: issued.record.expiresAt,
+    role,
+  };
+}
 
 app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (req, res) => {
   const { displayName, contact, consent152Fz, acceptEduMode } = req.body as {
@@ -175,15 +221,13 @@ app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (re
       ? store.registerOrLogin(displayName || 'Участник', contact)
       : store.getDefaultUser();
 
-  const session = issueSessionToken(user.id, user.role === 'MANAGER' ? 'MANAGER' : 'USER', {
-    mfa: user.role === 'MANAGER',
-  });
+  const role: RefreshRole = user.role === 'MANAGER' ? 'MANAGER' : 'USER';
+  const auth = issueAuthPair(user.id, role, role === 'MANAGER');
   res.json({
     user,
     balance: store.getBalance(user.id),
     lockedStake: store.getLockedStake(user.id),
-    sessionToken: session.token,
-    sessionExpiresAt: session.payload.exp,
+    ...auth,
   });
 });
 
@@ -205,13 +249,61 @@ app.post('/api/v1/auth/manager-session', limitManagerAuth, validateBody(managerS
     return;
   }
   const ttlMs = 2 * 60 * 60 * 1000; // 2 часа
-  const session = issueSessionToken('mgr-demo-001', 'MANAGER', { mfa: true, ttlMs });
+  const auth = issueAuthPair('mgr-demo-001', 'MANAGER', true, ttlMs);
   res.json({
-    sessionToken: session.token,
-    sessionExpiresAt: session.payload.exp,
+    ...auth,
     role: 'MANAGER',
     note: 'Демо-стенд: код берётся из MANAGER_DEMO_CODE, реальный вход руководителя не реализован.',
   });
+});
+
+/**
+ * Обмен refresh-токена на новую пару (ротация). Одноразовый refresh при
+ * повторном использовании отзывает всю семью — это признак кражи.
+ */
+app.post('/api/v1/auth/refresh', limitAuth, validateBody(refreshTokenSchema), (req, res) => {
+  const { refreshToken } = req.body as { refreshToken: string };
+  const result = rotateRefreshToken(refreshToken, store.getRefreshTokens());
+  store.saveRefreshTokens(result.records);
+
+  if (!result.ok) {
+    const map: Record<typeof result.reason, { error: string; message: string }> = {
+      INVALID: { error: 'REFRESH_INVALID', message: 'Refresh-токен неизвестен. Войдите заново.' },
+      EXPIRED: { error: 'REFRESH_EXPIRED', message: 'Сессия истекла. Войдите заново.' },
+      REVOKED: { error: 'REFRESH_REVOKED', message: 'Refresh-токен отозван. Войдите заново.' },
+      REUSE_DETECTED: {
+        error: 'REFRESH_REUSE_DETECTED',
+        message: 'Повторное использование refresh-токена: все сессии этого устройства отозваны. Войдите заново.',
+      },
+    };
+    const body = map[result.reason];
+    res.status(401).json({
+      ...body,
+      reason: result.reason,
+      sessionsRevoked: result.reason === 'REUSE_DETECTED',
+    });
+    return;
+  }
+
+  const access = issueSessionToken(result.record.userId, result.record.role, {
+    mfa: result.record.mfa,
+  });
+  res.json({
+    sessionToken: access.token,
+    sessionExpiresAt: access.payload.exp,
+    refreshToken: result.token,
+    refreshExpiresAt: result.record.expiresAt,
+    role: result.record.role,
+    rotated: true,
+  });
+});
+
+/** Явный выход: отзывает конкретный refresh-токен (access доживает свой TTL). */
+app.post('/api/v1/auth/logout', limitAuth, validateBody(refreshTokenSchema), (req, res) => {
+  const { refreshToken } = req.body as { refreshToken: string };
+  const { revoked, records } = revokeRefreshToken(refreshToken, store.getRefreshTokens());
+  store.saveRefreshTokens(records);
+  res.json({ revoked });
 });
 
 app.get('/api/v1/instruments', (_req, res) => {
@@ -586,7 +678,9 @@ app.get('/api/v1/account/ledger', (req, res) => {
 app.post('/api/v1/account/sessions/revoke-others', (req, res) => {
   const userId = resolveUserId(req);
   const result = store.revokeOtherSessions(userId);
-  res.json(result);
+  const refresh = revokeAllForUser(userId, store.getRefreshTokens());
+  store.saveRefreshTokens(refresh.records);
+  res.json({ ...result, revokedRefreshTokens: refresh.revoked });
 });
 
 app.post('/api/v1/account/reset-balance', (req, res) => {

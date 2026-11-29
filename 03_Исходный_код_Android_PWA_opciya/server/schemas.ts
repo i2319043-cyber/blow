@@ -22,6 +22,11 @@ export const managerSessionSchema = z.object({
   managerCode: z.string().min(1).max(128),
 });
 
+/** Обмен refresh-токена (Этап 4): opaque base64url, 43 символа. */
+export const refreshTokenSchema = z.object({
+  refreshToken: z.string().trim().min(20).max(200),
+});
+
 export const corridorQuoteSchema = z.object({
   symbol,
   durationSec: z.number().int().positive().max(24 * 3600),

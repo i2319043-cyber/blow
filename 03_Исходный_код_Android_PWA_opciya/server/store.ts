@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { SqliteStore } from './db.js';
+import type { RefreshRecord } from './refreshTokens.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
@@ -56,6 +57,11 @@ interface PersistedData {
     bootSeq: number;
     /** Секрет HMAC для сессионных токенов (генерируется один раз). */
     sessionSecret?: string;
+    /**
+     * Refresh-токены (только SHA-256 от значения). Хранятся в meta, чтобы
+     * работать одинаково в SQLite- и JSON-бэкенде без миграции схемы.
+     */
+    refreshTokens?: RefreshRecord[];
   };
 }
 
@@ -341,6 +347,19 @@ class AppStore {
     this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), sessionSecret: generated };
     this.persistNow();
     return generated;
+  }
+
+  /** Все записи refresh-токенов (включая отработавшие — для детекта повтора). */
+  public getRefreshTokens(): RefreshRecord[] {
+    return this.data.meta?.refreshTokens ?? [];
+  }
+
+  public saveRefreshTokens(records: RefreshRecord[]) {
+    this.data.meta = {
+      ...(this.data.meta ?? { bootSeq: 1 }),
+      refreshTokens: records,
+    };
+    this.persistNow();
   }
 
   public getUsers(): UserAccount[] {

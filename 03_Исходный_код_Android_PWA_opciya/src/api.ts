@@ -57,15 +57,123 @@ export function getSessionToken(): string | null {
 }
 
 export function hasValidSession(): boolean {
-  return Boolean(getSessionToken());
+  return Boolean(getSessionToken() || hasRefreshToken());
+}
+
+/* ------------------------------------------------------------------ *
+ * Refresh-токен (Этап 4): одноразовый, ротируется при каждом обмене.
+ * Хранится отдельно от access — access можно выбросить в любой момент.
+ * ------------------------------------------------------------------ */
+
+let refreshToken: string | null = localStorage.getItem('opciya_refresh_token');
+let refreshExpiresAt = Number(localStorage.getItem('opciya_refresh_exp') || 0) || 0;
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function setRefreshToken(token: string | null, expiresAt?: number) {
+  refreshToken = token;
+  refreshExpiresAt = token ? expiresAt || 0 : 0;
+  if (token) {
+    localStorage.setItem('opciya_refresh_token', token);
+    localStorage.setItem('opciya_refresh_exp', String(refreshExpiresAt));
+  } else {
+    localStorage.removeItem('opciya_refresh_token');
+    localStorage.removeItem('opciya_refresh_exp');
+  }
+}
+
+export function hasRefreshToken(): boolean {
+  if (!refreshToken) return false;
+  if (refreshExpiresAt && refreshExpiresAt <= Date.now()) {
+    setRefreshToken(null);
+    return false;
+  }
+  return true;
+}
+
+export interface AuthPair {
+  sessionToken?: string;
+  sessionExpiresAt?: number;
+  refreshToken?: string;
+  refreshExpiresAt?: number;
+}
+
+/** Сохраняет пару токенов из ответа сервера (вход, вход руководителя, обмен). */
+export function applyAuthPair(data: AuthPair) {
+  if (data.sessionToken) setSessionToken(data.sessionToken, data.sessionExpiresAt);
+  if (data.refreshToken) setRefreshToken(data.refreshToken, data.refreshExpiresAt);
+}
+
+/**
+ * Обмен refresh-токена. Возвращает true, если новая пара получена.
+ * Параллельные вызовы схлопываются в один запрос: при ротации второй запрос
+ * с тем же токеном выглядел бы как кража и отозвал всю семью.
+ */
+async function refreshSession(): Promise<boolean> {
+  if (!hasRefreshToken()) return false;
+  if (refreshInFlight) return refreshInFlight;
+  const token = refreshToken;
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: token }),
+      });
+      if (!res.ok) {
+        setRefreshToken(null);
+        setSessionToken(null);
+        return false;
+      }
+      const data = (await res.json()) as AuthPair;
+      applyAuthPair(data);
+      return Boolean(data.sessionToken);
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
 }
 
 /** Токен руководителя для Приложения №2 (демо-код на стенде). */
 let managerToken: string | null = null;
 let managerTokenExp = 0;
+/** Refresh руководителя живёт 8 часов и не смешивается с пользовательским. */
+let managerRefresh: string | null = null;
+let managerRefreshExp = 0;
+
+async function exchangeManagerRefresh(): Promise<string | null> {
+  if (!managerRefresh || managerRefreshExp <= Date.now()) return null;
+  try {
+    const res = await fetch('/api/v1/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: managerRefresh }),
+    });
+    if (!res.ok) {
+      managerRefresh = null;
+      managerRefreshExp = 0;
+      return null;
+    }
+    const data = (await res.json()) as AuthPair;
+    if (!data.sessionToken) return null;
+    managerToken = data.sessionToken;
+    managerTokenExp = data.sessionExpiresAt || Date.now() + 60 * 60_000;
+    if (data.refreshToken) {
+      managerRefresh = data.refreshToken;
+      managerRefreshExp = data.refreshExpiresAt || Date.now() + 60 * 60_000;
+    }
+    return managerToken;
+  } catch {
+    return null;
+  }
+}
 
 async function ensureManagerToken(): Promise<string | null> {
   if (managerToken && managerTokenExp > Date.now() + 30_000) return managerToken;
+  const renewed = await exchangeManagerRefresh();
+  if (renewed) return renewed;
   try {
     const res = await fetch('/api/v1/auth/manager-session', {
       method: 'POST',
@@ -73,10 +181,14 @@ async function ensureManagerToken(): Promise<string | null> {
       body: JSON.stringify({ managerCode: (window as unknown as { __managerCode?: string }).__managerCode || 'DEMO-MANAGER' }),
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { sessionToken?: string; sessionExpiresAt?: number };
+    const data = (await res.json()) as AuthPair;
     if (!data.sessionToken) return null;
     managerToken = data.sessionToken;
     managerTokenExp = data.sessionExpiresAt || Date.now() + 60 * 60_000;
+    if (data.refreshToken) {
+      managerRefresh = data.refreshToken;
+      managerRefreshExp = data.refreshExpiresAt || Date.now() + 60 * 60_000;
+    }
     return managerToken;
   } catch {
     return null;
@@ -94,7 +206,15 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     ...(init?.headers as Record<string, string> | undefined),
   };
   const sentAt = Date.now();
-  const res = await fetch(path, { ...init, headers });
+  let res = await fetch(path, { ...init, headers });
+  // Access истёк, а refresh жив — молча продлеваем сессию и повторяем запрос.
+  if (res.status === 401 && !path.startsWith('/api/v1/auth/refresh') && (await refreshSession())) {
+    const fresh = getSessionToken();
+    res = await fetch(path, {
+      ...init,
+      headers: { ...headers, ...(fresh ? { 'x-session-token': fresh } : {}) },
+    });
+  }
   const data = await res.json().catch(() => ({}));
   const serverUtc = (data as { system?: { serverTimeUtc?: number } })?.system?.serverTimeUtc;
   if (typeof serverUtc === 'number') {
@@ -128,16 +248,14 @@ export const api = {
         user: UserAccount;
         balance: number;
         lockedStake: number;
-        sessionToken?: string;
-        sessionExpiresAt?: number;
-      }>('/api/v1/auth/session', {
+      } & AuthPair>('/api/v1/auth/session', {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      // Сервер выдал подписанный токен — дальше идентифицируемся по нему
+      // Сервер выдал пару access+refresh — дальше идентифицируемся по ней
       if (res.sessionToken) {
         setStoredUserId(res.user.id);
-        setSessionToken(res.sessionToken, res.sessionExpiresAt);
+        applyAuthPair(res);
       }
       return res;
     })(),

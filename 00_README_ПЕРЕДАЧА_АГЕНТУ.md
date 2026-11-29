@@ -782,3 +782,61 @@ cd 03_Исходный_код_Android_PWA_opciya && npm run typecheck && npm run
 **Токены темы.** Светлая тема (`src/index.css`) переведена с разрозненных hex на палитру CSS-переменных `--lt-*` (`canvas/surface/card/control/elevated/border/text/text-soft/text-muted/text-faint/up/down/warn/accent/on-accent`). Селекторы с `!important` остаются: в разметке используются literal-классы Tailwind (`bg-[#131C31]` и т.п.), и переопределение возможно только по приоритету. Дальнейший шаг — переписать компоненты на семантические классы (`bg-surface`, `text-muted`) и убрать `!important` совсем; это отдельная задача, чтобы не трогать всю разметку сразу.
 
 **Проверено:** `npm run typecheck` — 0, `npm run build` — ok, dev-стенд отдаёт страницу 200, `/api/v1/health` → `sqlite` / `wal`. Визуальную раскладку на ≥1024 px в песочнице проверить нельзя (нет браузера) — проверено сборкой и структурой классов.
+
+## 21. Изменения v3.13 — Этап 4 завершён: refresh-ротация, типизированная схема PostgreSQL, лимитер в Redis
+
+### 21.1 Access + refresh с ротацией (`server/refreshTokens.ts`, `server/session.ts`, `server/index.ts`)
+
+Access-токен остался stateless HMAC-подписью (`base64url(payload).hmac`), но живёт теперь **2 часа** вместо 12 (`SESSION_TTL_MS`, переопределяется env-переменной — удобно для тестов). Продление — через refresh.
+
+Refresh-токен — 32 случайных байта (`base64url`, 43 символа). В сторе лежит **только SHA-256** от него (`meta.refreshTokens`), поэтому дамп базы не даёт готовых токенов. Запись: `{id, userId, role, mfa, familyId, issuedAt, expiresAt, usedAt?, revokedAt?}`.
+
+Правила (`rotateRefreshToken` — чистая функция, принимает и возвращает массив):
+- одноразовость: при обмене старая запись получает `usedAt`, выдаётся новый токен той же семьи (`familyId`);
+- **повторное использование** отработавшего токена → вся семья отзывается (`revokedAt`), ответ `401 REFRESH_REUSE_DETECTED` + `sessionsRevoked: true`;
+- истёкший → `401 REFRESH_EXPIRED`; неизвестный → `REFRESH_INVALID`; отозванный → `REFRESH_REVOKED`;
+- TTL: 30 дней (пользователь), 8 часов (руководитель — по ТЗ п.3 он не остаётся в системе надолго);
+- не больше 20 активных записей на пользователя, общий потолок 2000, «хвосты» старых семей подрезаются.
+
+Маршруты:
+- `POST /api/v1/auth/session` и `POST /api/v1/auth/manager-session` теперь возвращают `{sessionToken, sessionExpiresAt, refreshToken, refreshExpiresAt, role}` — одна форма для всех входов;
+- `POST /api/v1/auth/refresh` (лимит `auth` 10/5 мин, zod-схема `refreshTokenSchema`) — обмен, возвращает новую пару + `rotated: true`;
+- `POST /api/v1/auth/logout` — отзывает конкретный refresh (access доживает свой TTL);
+- `POST /api/v1/account/sessions/revoke-others` дополнительно отзывает все refresh-токены пользователя (`revokedRefreshTokens`).
+
+Клиент (`src/api.ts`): refresh хранится отдельно (`opciya_refresh_token` / `opciya_refresh_exp`), `apiFetch` при `401` один раз молча продлевает сессию и повторяет запрос; параллельные попытки схлопываются в один запрос (`refreshInFlight`), иначе второй обмен тем же токеном выглядел бы как кража. У руководителя своя пара (`exchangeManagerRefresh`), она не смешивается с пользовательской. `hasValidSession()` учитывает refresh — после истечения access клиент не считает себя разлогиненным.
+
+`/api/v1/health` → `auth: {accessTtlMinutes, refreshRotation, activeRefreshTokens}`.
+
+### 21.2 Типизированная схема PostgreSQL 16 + TimescaleDB (`server/sql/postgres.sql`)
+
+Целевая схема зафиксирована файлом (сервером **не** исполняется, это не миграция):
+- нормальные колонки вместо `payload JSON`: `users`, `user_sessions`, `refresh_tokens`, `balance_ledger`, `forecasts` (включая `tag`/`note` дневника, `entry_quote_id`, `corridor_lower/upper/sigma`, `settlement_delay_ms`), `signals`, `signal_evicted`, `chat_messages`, `chat_attachments` (с `removed_tags`/`removed_bytes` из очистки EXIF), `admin_audit_log`;
+- `UNIQUE (user_id, client_request_id)` — идемпотентность прогнозов; `CHECK`-и на роль, статусы, срок 30…21600 с, границы коридора;
+- `market_ticks` и `candles` — hypertables (`by_range`), непрерывный агрегат `candles_1m` (first/max/min/last по `mid`), закомментированные политики хранения и обновления агрегата;
+- append-only: `deny_mutation()` + триггеры на `balance_ledger` и `admin_audit_log` — те же гарантии, что `*_no_update/_no_delete` в SQLite, но на уровне БД;
+- роли `opciya_app` (INSERT, без UPDATE истории) и `opciya_analytics` (только SELECT).
+
+### 21.3 Лимитер в Redis (`server/redis.ts`, `server/rateLimit.ts`)
+
+Собственный минимальный клиент RESP2 на `node:net` — только `INCR / PEXPIRE / PTTL / DEL / PING`, без зависимостей. Включается переменной `REDIS_URL=redis://[:pass@]host:port[/db]`; поддерживается только `redis://` (без TLS).
+
+- `redis`: `INCR rl:<лимит>:<ip>`, на первом инкременте сразу `PEXPIRE windowMs`, затем `PTTL` → окно общее для всех инстансов и переживает рестарт;
+- `memory`: прежние Map-бакеты, дефолт без `REDIS_URL`;
+- **fail-open**: если Redis недоступен, middleware не блокирует API, а считает локально, один раз пишет предупреждение в лог;
+- заголовки: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Scope: redis|instance`; при превышении — `429 RATE_LIMITED` + `Retry-After`;
+- `/api/v1/health` → `rateLimit: {buckets, backend, redisReady}`.
+
+### 21.4 Как проверено
+
+- `npm run typecheck` — 0 ошибок, `npm run build` — ok; dev-стенд отдаёт страницу 200, `/health` → `sqlite`/`wal`.
+- Refresh-ротация (curl на стенде): вход → `access` 167 символов, `refresh` 43, TTL access 120 мин; `GET /forecasts/active` с access → 200; обмен → `rotated: true`; **повтор старого refresh → `401 REFRESH_REUSE_DETECTED` (`sessionsRevoked: true`)**, а новый токен той же семьи после этого → `REFRESH_REVOKED`; `logout` → `{revoked: true}` и последующий обмен → `REFRESH_REVOKED`; `{"refreshToken":"x"}` → `400 INVALID_PAYLOAD`.
+- Redis-лимитер: поднят mock-RESP сервер (INCR/PEXPIRE/PTTL/PING) на `127.0.0.1:6399`; `RedisClient` ответил `PONG`, `INCR` дал 1/2/3, `PTTL > 0`; middleware с лимитом 3 пропустил три запроса (`remaining` 2/1/0, `X-RateLimit-Scope: redis`) и на четвёртом вернул `429 RATE_LIMITED`. Fail-open: с `REDIS_URL` на закрытый порт первые запросы проходят (`scope: instance`, отклик 7 мс), второй сверх лимита 1 → `429 RATE_LIMITED`. Временные скрипты теста удалены.
+- Схема PostgreSQL: файл не исполнялся (в песочнице нет Postgres/TimescaleDB) — синтаксис и соответствие ТЗ п.7 проверены вручную; при первом применении нужен реальный прогон `psql -f`.
+
+### 21.5 Что осталось за рамками (осознанно)
+
+- переезд приложения с SQLite на PostgreSQL не выполнялся: файл схемы — проект миграции, а не работающая реализация (нужен скрипт переноса `payload → колонки` и сверка ledger);
+- сборка 5s-свечей из `market_ticks` в TimescaleDB — задача вместе с переездом (сейчас свечи считаются в памяти);
+- JWT подписан одним HMAC-секретом инсталляции: ротация ключей (`kid`, две активные подписи) не сделана — контракт клиента к этому готов;
+- Redis-клиент без TLS/кластера/пула: для учебного стенда достаточно, для продакшна — заменить на `ioredis` за тем же интерфейсом.

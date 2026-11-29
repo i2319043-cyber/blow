@@ -41,7 +41,11 @@ export interface PersistedSnapshot {
   auditLog: AdminAuditEntry[];
   nextLedgerId: number;
   nextAuditId: number;
-  meta?: { bootSeq: number; sessionSecret?: string };
+  meta?: {
+    bootSeq: number;
+    sessionSecret?: string;
+    refreshTokens?: unknown[];
+  };
 }
 
 const APPEND_ONLY_TABLES = ['balance_ledger', 'admin_audit_log'];
