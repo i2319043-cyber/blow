@@ -361,6 +361,7 @@ class AppStore {
     status: 'WON' | 'LOST' | 'REFUNDED' | 'VOIDED',
     pEnd: number,
     settlementTickId: number,
+    noteOverride?: string,
   ): { forecast: Forecast; balanceAfter: number } | null {
     const f = this.data.forecasts.find((item) => item.id === forecastId);
     if (!f) return null;
@@ -394,9 +395,10 @@ class AppStore {
         f.stake,
         f.id,
         `settle:${f.id}`,
-        status === 'REFUNDED'
-          ? `Равенство цен ${f.symbol} — возврат баллов`
-          : `Превышена задержка котировок ${f.symbol} — возврат баллов`,
+        noteOverride ??
+          (status === 'REFUNDED'
+            ? `Равенство цен ${f.symbol} — возврат баллов`
+            : `Превышена задержка котировок ${f.symbol} — возврат баллов`),
       );
     } else {
       f.payoutAmount = 0;

@@ -133,7 +133,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onSwitchFeedMode}
-            title="Переключить источник котировок (Бесплатный Live / Тестовый 1 тик/с)"
+            title={
+              system?.autoFallback
+                ? 'Живой фид недоступен — сервер автоматически включил демо-поток. Нажмите, чтобы вернуться на Live.'
+                : 'Переключить источник котировок (Бесплатный Live / Тестовый 1 тик/с)'
+            }
             className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
               isDemo
                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
@@ -141,7 +145,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             }`}
           >
             {isDemo ? <FlaskConical className="w-2.5 h-2.5" /> : <Radio className="w-2.5 h-2.5" />}
-            {isDemo ? 'Тест · 1 тик/с' : 'Бесплатный Live'}
+            {isDemo
+              ? system?.autoFallback
+                ? 'Авто-демо · Live недоступен'
+                : 'Тест · 1 тик/с'
+              : 'Бесплатный Live'}
           </button>
         )}
       </div>

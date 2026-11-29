@@ -203,6 +203,12 @@ export interface SystemStatus {
   krakenConnected: boolean;
   forceStale: boolean;
   forceClosed: boolean;
+  /** Сервер сам перешёл на демо-поток: живой фид недоступен */
+  autoFallback?: boolean;
+  /** Возраст последнего тика по всем инструментам, мс (индикатор живости фида) */
+  lastTickAgeMs?: number;
+  /** Порог, после которого тик считается задержанным, мс */
+  tickStaleAfterMs?: number;
   serverTimeUtc: number;
   freeSourcesSummary: string;
 }

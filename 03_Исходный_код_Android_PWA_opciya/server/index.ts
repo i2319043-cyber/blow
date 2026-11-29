@@ -11,7 +11,7 @@ import {
   Forecast,
   SystemStatus,
 } from '../src/types.js';
-import { INSTRUMENTS, marketData } from './marketData.js';
+import { INSTRUMENTS, TICK_STALE_AFTER_MS, marketData } from './marketData.js';
 import { corridorEngine } from './corridorEngine.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
@@ -62,6 +62,9 @@ function getSystemStatus(): SystemStatus {
     krakenConnected: marketData.krakenConnected,
     forceStale: marketData.forceStale,
     forceClosed: marketData.forceClosed,
+    autoFallback: marketData.autoFallback,
+    lastTickAgeMs: marketData.getMaxTickAgeMs(),
+    tickStaleAfterMs: TICK_STALE_AFTER_MS,
     serverTimeUtc: Date.now(),
     freeSourcesSummary: 'Kraken Public WS v2 · ECB Frankfurter · GoldAPI (0 ₽)',
   };
@@ -721,9 +724,48 @@ wss.on('connection', (ws, req) => {
   });
 });
 
+/**
+ * При смене источника котировок (ручной переключатель или авто-фолбэк) незавершённые
+ * прогнозы, открытые на прежнем источнике, нельзя рассчитывать по «чужим» ценам —
+ * они отменяются с полным возвратом баллов (VOIDED → REFUND_STAKE, netDelta = 0).
+ */
+function voidForecastsFromOtherFeedMode(nextMode: FeedMode, reason: string) {
+  const stale = store.getOpenForecasts().filter((f) => f.feedMode !== nextMode);
+  for (const f of stale) {
+    const tick = marketData.getLatestTick(f.symbol);
+    const settled = store.settleForecast(
+      f.id,
+      'VOIDED',
+      tick?.mid ?? f.p0,
+      tick?.tickId ?? f.entryTickId,
+      reason,
+    );
+    if (!settled) continue;
+    broadcastToUser(f.userId, {
+      ch: 'forecasts:self',
+      event: 'FORECAST_SETTLED',
+      forecast: settled.forecast,
+      balanceAfter: settled.balanceAfter,
+      lockedStake: store.getLockedStake(f.userId),
+    });
+  }
+  if (stale.length > 0) {
+    console.warn(`[forecasts] Отменено с возвратом: ${stale.length} прогноз(ов) — ${reason}`);
+  }
+}
+
 // Wire market & signal events to WS broadcast
 marketData.on('tick', (tick) => {
   broadcastAll({ ch: 'quotes:tick', tick });
+});
+
+marketData.on('feedModeChanged', ({ prev, next, auto }: { prev: FeedMode; next: FeedMode; auto: boolean }) => {
+  voidForecastsFromOtherFeedMode(
+    next,
+    auto
+      ? `Авто-переход источника котировок ${prev} → ${next}: живой фид недоступен, возврат баллов`
+      : `Смена источника котировок ${prev} → ${next}: возврат баллов`,
+  );
 });
 
 marketData.on('systemStatus', () => {

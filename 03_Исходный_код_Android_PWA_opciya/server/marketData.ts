@@ -9,6 +9,18 @@ import {
   MarketTick,
 } from '../src/types.js';
 
+/**
+ * Контроль «свежести» живого фида.
+ * Если последний тик старше TICK_STALE_AFTER_MS — инструмент помечается STALE
+ * (прогнозы по нему не открываются, а незавершённые корректно отменяются).
+ * Если живой фид молчит дольше AUTO_FALLBACK_AFTER_MS — сервер сам переходит
+ * на демо-поток (DEMO_SIM), чтобы тренажёр оставался работоспособным.
+ */
+export const TICK_STALE_AFTER_MS = 8_000;
+export const AUTO_FALLBACK_AFTER_MS = 20_000;
+/** Для инструментов без потока (ECB/GoldAPI, опрос раз в 20 с) порог задержки выше */
+export const TICK_REST_STALE_AFTER_MS = 55_000;
+
 export const INSTRUMENTS: InstrumentConfig[] = [
   {
     symbol: 'EUR/USD',
@@ -189,6 +201,10 @@ export class MarketDataHub extends EventEmitter {
   public krakenConnected = false;
   public forceStale = false;
   public forceClosed = false;
+  /** true, если на демо-поток переключился сам сервер из-за простоя живого фида */
+  public autoFallback = false;
+  /** Время последнего «живого» (не демо) тика — база для авто-фолбэка */
+  private lastLiveTickAt = 0;
 
   private tickSeq = 100000;
   private latestTicks = new Map<string, MarketTick>();
@@ -206,6 +222,7 @@ export class MarketDataHub extends EventEmitter {
   public async start() {
     if (this.ready) return;
     this.ready = true;
+    this.lastLiveTickAt = Date.now();
 
     // Seed baseline candles immediately so UI never starts blank
     for (const inst of INSTRUMENTS) {
@@ -419,6 +436,13 @@ export class MarketDataHub extends EventEmitter {
             if (!(bid > 0) || !(ask >= bid)) continue;
 
             const mid = roundTo((bid + ask) / 2, inst.decimals);
+
+            // Живой фид восстановился после авто-фолбэка — возвращаемся на реальные котировки
+            if (this.autoFallback) {
+              console.log('[market] Живой фид восстановлен — возврат в LIVE_FREE');
+              this.setFeedMode('LIVE_FREE');
+            }
+
             if (this.feedMode === 'LIVE_FREE') {
               this.demoPrices.set(appSymbol, mid);
               this.recordTick(inst, bid, ask, inst.sourceLabel, true, item.change_pct);
@@ -554,13 +578,38 @@ export class MarketDataHub extends EventEmitter {
         );
       }
     } else {
-      // In LIVE_FREE mode, ensure candle boundaries still close cleanly on the minute mark
-      const nowSec = Math.floor(Date.now() / 1000);
+      const now = Date.now();
+
+      // 1) Авто-детект «замёршего» фида: помечаем задержанные инструменты как STALE,
+      //    чтобы прогнозы по ним не открывались на устаревшей цене.
+      for (const inst of INSTRUMENTS) {
+        const last = this.latestTicks.get(inst.symbol);
+        if (!last) continue;
+        const staleAfter = inst.krakenSymbol ? TICK_STALE_AFTER_MS : TICK_REST_STALE_AFTER_MS;
+        if (last.status === 'ONLINE' && now - last.ts > staleAfter) {
+          const updated: MarketTick = { ...last, status: 'STALE' };
+          this.latestTicks.set(inst.symbol, updated);
+          this.emit('tick', updated);
+        }
+      }
+
+      // 2) Живой поток молчит слишком долго (Kraken недоступен / сеть упала):
+      //    тренажёр не должен «зависать» — переходим на демо-поток.
+      if (now - this.lastLiveTickAt > AUTO_FALLBACK_AFTER_MS) {
+        console.warn(
+          '[market] Живой фид недоступен — автоматический переход на демо-поток (DEMO_SIM)',
+        );
+        this.setFeedMode('DEMO_SIM', { auto: true });
+        return;
+      }
+
+      // 3) В LIVE_FREE режиме закрываем минутные свечи даже без новых тиков
+      const nowSec = Math.floor(now / 1000);
       if (nowSec % 60 === 0) {
         for (const inst of INSTRUMENTS) {
           const last = this.latestTicks.get(inst.symbol);
           if (last) {
-            this.updateCandles(inst.symbol, last.mid, Date.now());
+            this.updateCandles(inst.symbol, last.mid, now);
           }
         }
       }
@@ -602,6 +651,15 @@ export class MarketDataHub extends EventEmitter {
       status,
       changePct24h,
     };
+
+    // Фиксируем приход свежих живых данных (база для авто-фолбэка)
+    if (status === 'ONLINE' && this.feedMode === 'LIVE_FREE') {
+      this.lastLiveTickAt = now;
+      if (this.autoFallback) {
+        this.autoFallback = false;
+        this.emit('systemStatus');
+      }
+    }
 
     this.latestTicks.set(inst.symbol, tick);
     this.updateCandles(inst.symbol, mid, now);
@@ -663,8 +721,12 @@ export class MarketDataHub extends EventEmitter {
     }
   }
 
-  public setFeedMode(mode: FeedMode) {
+  public setFeedMode(mode: FeedMode, opts: { auto?: boolean } = {}) {
+    const prevMode = this.feedMode;
     this.feedMode = mode;
+    this.autoFallback = Boolean(opts.auto);
+    // Новый режим получает собственный grace-период, чтобы авто-фолбэк не срабатывал повторно
+    this.lastLiveTickAt = Date.now();
     for (const inst of INSTRUMENTS) {
       const last = this.latestTicks.get(inst.symbol);
       if (last) {
@@ -678,7 +740,22 @@ export class MarketDataHub extends EventEmitter {
         this.emit('tick', updated);
       }
     }
+    if (prevMode !== mode) {
+      this.emit('feedModeChanged', { prev: prevMode, next: mode, auto: Boolean(opts.auto) });
+    }
     this.emit('systemStatus');
+  }
+
+  /** Максимальный «возраст» последнего тика по всем инструментам (мс) */
+  public getMaxTickAgeMs(): number {
+    const now = Date.now();
+    let maxAge = 0;
+    for (const inst of INSTRUMENTS) {
+      const last = this.latestTicks.get(inst.symbol);
+      if (!last) return Number.MAX_SAFE_INTEGER;
+      maxAge = Math.max(maxAge, now - last.ts);
+    }
+    return maxAge;
   }
 
   public setQaOverrides(opts: { forceStale?: boolean; forceClosed?: boolean }) {

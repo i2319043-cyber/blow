@@ -308,6 +308,11 @@ export const App: React.FC = () => {
               } else if (f.status === 'LOST') {
                 playSound('loss', soundEnabledRef.current);
                 notify(`Прогноз ${f.symbol} не оправдался (${f.netDelta} б.)`, 'err');
+              } else if (f.status === 'VOIDED') {
+                notify(
+                  `Прогноз ${f.symbol} отменён (источник котировок недоступен) — возврат ${f.stake} б.`,
+                  'info',
+                );
               } else {
                 notify(`Возврат по прогнозу ${f.symbol} (${f.stake} б.)`, 'info');
               }
@@ -675,6 +680,20 @@ export const App: React.FC = () => {
       notify((err as Error).message, 'err');
     }
   };
+
+  // Авто-фолбэк источника котировок: сообщаем пользователю один раз на переход
+  const prevAutoFallbackRef = useRef(false);
+  useEffect(() => {
+    const auto = Boolean(system?.autoFallback);
+    if (auto && !prevAutoFallbackRef.current) {
+      notify('Живой фид недоступен — включён демо-поток (симуляция котировок)', 'info');
+      void api
+        .getActiveForecasts()
+        .then((r) => setActiveForecasts(r.forecasts))
+        .catch(() => {});
+    }
+    prevAutoFallbackRef.current = auto;
+  }, [system?.autoFallback, notify]);
 
   const handleResetBalance = async () => {
     try {

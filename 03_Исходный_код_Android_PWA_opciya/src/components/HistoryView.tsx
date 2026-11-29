@@ -43,6 +43,15 @@ const OP_LABELS: Record<string, string> = {
   BALANCE_RESET: 'Сброс баланса',
 };
 
+const FORECAST_STATUS_LABELS: Record<string, string> = {
+  OPEN: 'Открыт',
+  SETTLING: 'Идёт расчёт',
+  WON: 'Верный прогноз',
+  LOST: 'Неверный прогноз',
+  REFUNDED: 'Возврат (равенство цен)',
+  VOIDED: 'Отмена (источник котировок недоступен)',
+};
+
 export const HistoryView: React.FC<HistoryViewProps> = ({
   forecasts,
   summary,
@@ -263,7 +272,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         <>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {['ALL', 'WON', 'LOST', 'REFUNDED'].map((st) => (
+              {['ALL', 'WON', 'LOST', 'REFUNDED', 'VOIDED'].map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -280,7 +289,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       ? 'Верные'
                       : st === 'LOST'
                         ? 'Неверные'
-                        : 'Возврат'}
+                        : st === 'REFUNDED'
+                          ? 'Возврат'
+                          : 'Отмена'}
                 </button>
               ))}
             </div>
@@ -607,7 +618,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <div className="bg-[#131C31] rounded-xl p-3 space-y-1.5 text-xs tabular-nums">
               <div className="flex justify-between">
                 <span className="text-slate-400">Статус:</span>
-                <span className="font-bold text-white">{selectedForecast.status}</span>
+                <span className="font-bold text-white">
+                  {FORECAST_STATUS_LABELS[selectedForecast.status] ?? selectedForecast.status}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Тип и сумма:</span>
