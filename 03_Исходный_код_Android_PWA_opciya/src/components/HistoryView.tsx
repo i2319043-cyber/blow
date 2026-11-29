@@ -13,7 +13,7 @@ import {
   List,
   ShieldCheck,
 } from 'lucide-react';
-import { Forecast, LedgerEntry } from '../types';
+import { FORECAST_TAGS, Forecast, LedgerEntry } from '../types';
 import { api, InstrumentWithTick } from '../api';
 
 interface HistoryViewProps {
@@ -143,6 +143,34 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       byDirMap.set(f.direction, d);
     }
 
+    // Разрезы: срок экспирации, тег дневника, торговая сессия
+    type Row = { key: string; label: string; total: number; wins: number; net: number };
+    const bucket = (map: Map<string, Row>, key: string, label: string, f: Forecast) => {
+      const row = map.get(key) || { key, label, total: 0, wins: 0, net: 0 };
+      row.total += 1;
+      if (f.status === 'WON') row.wins += 1;
+      row.net = Math.round((row.net + f.netDelta) * 100) / 100;
+      map.set(key, row);
+    };
+
+    const byDurationMap = new Map<string, Row>();
+    const byTagMap = new Map<string, Row>();
+    const bySessionMap = new Map<string, Row>();
+
+    for (const f of forecasts) {
+      const durLabel = f.durationSec < 3600 ? `${Math.round(f.durationSec / 60)} мин` : `${f.durationSec / 3600} ч`;
+      bucket(byDurationMap, String(f.durationSec), f.durationSec < 60 ? `${f.durationSec} с` : durLabel, f);
+
+      const tagLabel = FORECAST_TAGS.find((t) => t.code === f.tag)?.label;
+      bucket(byTagMap, f.tag || 'NONE', tagLabel || 'Без тега', f);
+
+      const hour = new Date(f.openedAt).getUTCHours();
+      const session = hour < 7 ? 'Азия' : hour < 12 ? 'Лондон' : hour < 21 ? 'Нью-Йорк' : 'Поздняя';
+      bucket(bySessionMap, session, session, f);
+    }
+
+    const sortRows = (m: Map<string, Row>) => [...m.values()].sort((a, b) => b.total - a.total);
+
     const roiPct = totalStaked > 0 ? Math.round((totalNet / totalStaked) * 1000) / 10 : null;
 
     return {
@@ -153,6 +181,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       byDir: ['HIGHER', 'CORRIDOR', 'LOWER'].map(
         (dir) => byDirMap.get(dir) || { dir, total: 0, wins: 0, net: 0 },
       ),
+      byDuration: sortRows(byDurationMap),
+      byTag: sortRows(byTagMap),
+      bySession: sortRows(bySessionMap),
     };
   }, [forecasts, equityCurve]);
 
@@ -392,6 +423,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                             <span className="text-[10px] text-slate-400">
                               {f.durationSec < 60 ? `${f.durationSec}с` : `${f.durationSec / 60}м`}
                             </span>
+                            {f.tag && (
+                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                {FORECAST_TAGS.find((t) => t.code === f.tag)?.label ?? f.tag}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10.5px] font-mono tabular-nums text-slate-400 truncate">
                             {f.p0.toFixed(dec)} → {f.pEnd !== null ? f.pEnd.toFixed(dec) : '—'}
@@ -497,6 +533,45 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               );
             })}
           </div>
+
+          {/* Breakdown by Duration / Tag / Session (дневник прогнозов) */}
+          {[
+            { title: 'По срокам экспирации', rows: analytics.byDuration },
+            { title: 'По тегам дневника', rows: analytics.byTag },
+            { title: 'По торговым сессиям (UTC)', rows: analytics.bySession },
+          ].map((block) => (
+            <div key={block.title} className="bg-[#131C31] border border-slate-800 rounded-2xl p-3 space-y-1.5">
+              <div className="text-xs font-bold text-white">{block.title}</div>
+              {block.rows.length === 0 ? (
+                <div className="text-[11px] text-slate-500">
+                  Пока нет рассчитанных прогнозов — разрез появится после первой серии.
+                </div>
+              ) : (
+                block.rows.map((row) => {
+                  const wr = row.total > 0 ? Math.round((row.wins / row.total) * 100) : 0;
+                  return (
+                    <div key={row.key} className="flex justify-between text-[11px] tabular-nums">
+                      <span className="text-slate-300">
+                        {row.label} <span className="text-slate-500">({row.total})</span>
+                      </span>
+                      <span className="text-slate-400">
+                        <span className={wr >= 56 ? 'text-emerald-400' : 'text-slate-300'}>{wr}%</span>
+                        {' · '}
+                        <strong className={row.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                          {row.net > 0 ? '+' : ''}
+                          {row.net} б.
+                        </strong>
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+              <div className="text-[9.5px] text-slate-500">
+                Порог безубыточности при k = 0,8 — 55,6% верных. Меньше 50 сделок в разрезе — статистика
+                ориентировочная.
+              </div>
+            </div>
+          ))}
 
           {/* Breakdown by Instrument */}
           <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-3 space-y-2">

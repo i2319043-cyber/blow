@@ -16,6 +16,7 @@ import {
   Direction,
   FeedMode,
   Forecast,
+  ForecastTag,
   MarketSignal,
   MarketTick,
   OfflineChatItem,
@@ -40,6 +41,7 @@ import { EducationModal } from './components/EducationModal';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { playSound } from './utils/sound';
 import { haptic } from './utils/haptics';
+import { pushLocalNotification } from './utils/notifications';
 import {
   clearPinHash,
   migrateLegacyPin,
@@ -327,10 +329,20 @@ export const App: React.FC = () => {
               setLedgerCount((c) => c + 1);
               if (f.status === 'WON') {
                 haptic('win');
+                pushLocalNotification(
+                  'Опция · прогноз рассчитан',
+                  `${f.symbol}: верно, +${f.netDelta} б.`,
+                  `forecast-${f.id}`,
+                );
                 playSound('win', soundEnabledRef.current);
                 notify(`Верный прогноз ${f.symbol}! Начислено +${f.netDelta} б.`, 'ok');
               } else if (f.status === 'LOST') {
                 haptic('lose');
+                pushLocalNotification(
+                  'Опция · прогноз рассчитан',
+                  `${f.symbol}: не оправдался (${f.netDelta} б.)`,
+                  `forecast-${f.id}`,
+                );
                 playSound('loss', soundEnabledRef.current);
                 notify(`Прогноз ${f.symbol} не оправдался (${f.netDelta} б.)`, 'err');
               } else if (f.status === 'VOIDED') {
@@ -350,6 +362,9 @@ export const App: React.FC = () => {
             if (msg.event === 'MESSAGE_NEW' && msg.message) {
               const m = msg.message as ChatMessage;
               setChatMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+              if (m.senderRole === 'MANAGER') {
+                pushLocalNotification('Опция · сообщение руководителя', m.bodyText.slice(0, 120), 'chat-manager');
+              }
               if (m.senderRole === 'MANAGER' && activeTabRef.current !== 'chat') {
                 playSound('chat', soundEnabledRef.current);
                 notify('Новое сообщение от руководителя в Чате', 'info');
@@ -680,7 +695,10 @@ export const App: React.FC = () => {
     );
   }, [historyData.forecasts]);
 
-  const handleSubmitForecast = async (stake: number) => {
+  const handleSubmitForecast = async (
+    stake: number,
+    meta?: { tag?: ForecastTag | null; note?: string | null },
+  ) => {
     if (submitting || appMode === 'REAL_STUB') return;
     setSubmitting(true);
     try {
@@ -691,6 +709,8 @@ export const App: React.FC = () => {
         durationSec,
         stake,
         quoteId: direction === 'CORRIDOR' ? corridorQuote?.quoteId : undefined,
+        tag: meta?.tag ?? null,
+        note: meta?.note ?? null,
       });
       setBalance(res.balance);
       setLockedStake(res.lockedStake);

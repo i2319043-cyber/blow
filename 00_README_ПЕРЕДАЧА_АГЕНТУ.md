@@ -750,3 +750,23 @@ cd 03_Исходный_код_Android_PWA_opciya && npm run typecheck && npm run
 **Проверено:** `tsc` — 0 ошибок, `vite build` — успешно. Визуальную проверку примитива в песочнице
 выполнить нельзя (нет браузера), поэтому корректность вывода подтверждена типами библиотеки и сборкой;
 логика рисования изолирована в одном модуле и не влияет на расчёт данных.
+
+## 19. Изменения v3.11 — Этап 3 (часть 2): дневник прогнозов, расширенная аналитика, уведомления
+
+**Дневник прогнозов.** У прогноза появились два необязательных поля:
+- `tag` — причина входа, один из `SIGNAL` / `TREND` / `LEVEL` / `RANGE` / `TEST` (`null` = не указана);
+- `note` — заметка до 140 символов (`null` = пусто).
+
+Схема (`server/schemas.ts`): `tag: z.enum(FORECAST_TAGS).nullable().optional()`, `note: z.string().trim().max(140).nullable().optional()`. Неверный тег → `400 INVALID_PAYLOAD` с `issues[0].path = "tag"` (проверено curl-ом на стенде). Поля сохраняются в прогнозе и возвращаются в истории/активных прогнозах.
+
+**UI.** `ForecastPanel.tsx` — ряд чипов причины входа (повторный тап снимает выбор) и сворачиваемая заметка счётчиком `n/140`; мета уходит в `onSubmitForecast(stake, {tag, note})` по обоим путям (быстрый вход и экран подтверждения). `App.tsx` → `handleSubmitForecast(stake, meta?)` → `api.placeForecast`. `HistoryView.tsx` показывает тег в карточке прогноза.
+
+**Аналитика (`HistoryView.tsx`).** Кроме общего счёта, разрезы:
+- `byDuration` — по сроку (30 с, 60 с, 5 мин, …) с процентом и числом;
+- `byTag` — по причине входа (включая «Без тега»);
+- `bySession` — по торговой сессии в UTC: Азия `< 7`, Лондон `7–12`, Нью-Йорк `12–21`, Поздняя `≥ 21`.
+Порог безубыточности подписан прямо в блоке: **55,6 %** (при `k = 0.80`).
+
+**Уведомления (`src/utils/notifications.ts`).** `notificationsSupported()` / `notificationsEnabled()` / `setNotificationsEnabled(on)` (запрос `Notification.requestPermission()`, ключ `localStorage` `opciya_notify_enabled`, по умолчанию выключены) / `pushLocalNotification(title, body, tag)` — показывает системное уведомление **только когда вкладка скрыта** (`document.hidden`), иконка `/icon-192.png`, вызов обёрнут в `try/catch` (без service worker часть браузеров бросает исключение — деградируем молча). Точки вызова в `App.tsx`: исход прогноза (`WON`/`LOST` в `FORECAST_SETTLED`, тег `forecast-<id>` переиспользуется, чтобы не спамить) и новое сообщение руководителя (`chat-manager`). Переключатель «Уведомления о расчётах» — в кабинете рядом с «Виброотклик», при неподдержке показывает `НЕДОСТУПНО` и блокируется.
+
+**Проверено:** `npm run typecheck` — 0 ошибок, `npm run build` — ok; на стенде `curl POST /api/v1/forecasts` c `tag=TREND, note=…` → поля сохранены и видны в SQLite, `tag=MOONSHOT` → `INVALID_PAYLOAD`.

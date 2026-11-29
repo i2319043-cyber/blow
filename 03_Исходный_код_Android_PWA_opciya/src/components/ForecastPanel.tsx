@@ -14,6 +14,8 @@ import {
   DEFAULT_PAYOUT_K,
   Direction,
   DURATION_OPTIONS,
+  FORECAST_TAGS,
+  ForecastTag,
   MarketTick,
 } from '../types';
 import { serverNow } from '../utils/serverTime';
@@ -33,7 +35,7 @@ interface ForecastPanelProps {
   corridorLoading: boolean;
   onRefreshCorridor: () => void;
   submitting: boolean;
-  onSubmitForecast: (stake: number) => void;
+  onSubmitForecast: (stake: number, meta?: { tag?: ForecastTag | null; note?: string | null }) => void;
   requireConfirm: boolean;
   dailyRiskLimit: number | null;
   todayNetPoints: number;
@@ -63,6 +65,10 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
   // Quote Lock считаем по серверному времени (TTL 1.5–3 с, часы телефона не должны влиять)
   const [nowMs, setNowMs] = useState<number>(serverNow());
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
+  // Дневник прогнозов: причина входа и заметка — целиком необязательны
+  const [tag, setTag] = useState<ForecastTag | null>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState('');
 
   // Tick every 150ms for smooth Quote Lock progress bar when CORRIDOR is selected
   useEffect(() => {
@@ -109,7 +115,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
     if (requireConfirm) {
       setConfirmOpen(true);
     } else {
-      onSubmitForecast(numericStake);
+      onSubmitForecast(numericStake, { tag, note: note.trim() || null });
     }
   };
 
@@ -336,6 +342,44 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
         </span>
       </div>
 
+      {/* Дневник прогнозов: тег причины входа + заметка (необязательно) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[10px] text-slate-500">Причина входа · необязательно</span>
+          <button
+            type="button"
+            onClick={() => setNoteOpen((v) => !v)}
+            className="text-[10px] font-semibold text-blue-300 hover:text-blue-200 cursor-pointer"
+          >
+            {noteOpen ? 'Скрыть заметку' : note ? 'Заметка добавлена' : '+ заметка'}
+          </button>
+        </div>
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {FORECAST_TAGS.map((t) => (
+            <button
+              key={t.code}
+              type="button"
+              onClick={() => setTag(tag === t.code ? null : t.code)}
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition cursor-pointer ${
+                tag === t.code
+                  ? 'bg-blue-600/30 border-blue-500 text-blue-200'
+                  : 'bg-[#131C31] border-slate-700 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {noteOpen && (
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value.slice(0, 140))}
+            placeholder="Короткая заметка: почему вхожу"
+            className="w-full bg-[#131C31] border border-slate-700 rounded-xl px-3 py-2 text-[11.5px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+          />
+        )}
+      </div>
+
       {/* Main Android CTA Button */}
       <button
         type="button"
@@ -437,7 +481,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
                 disabled={!canSubmit}
                 onClick={() => {
                   setConfirmOpen(false);
-                  onSubmitForecast(numericStake);
+                  onSubmitForecast(numericStake, { tag, note: note.trim() || null });
                 }}
                 className="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-extrabold text-white cursor-pointer"
               >

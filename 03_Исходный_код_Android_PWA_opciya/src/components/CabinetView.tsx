@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { hapticsEnabled, setHapticsEnabled } from '../utils/haptics';
 import {
+  notificationsEnabled,
+  notificationsSupported,
+  setNotificationsEnabled,
+} from '../utils/notifications';
+import {
   User,
   RotateCcw,
   ShieldCheck,
@@ -15,6 +20,7 @@ import {
   Ban,
   Volume2,
   Activity,
+  Bell,
   Download,
   Sliders,
   Sun,
@@ -103,6 +109,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
   const [mgrOverview, setMgrOverview] = useState<Record<string, unknown> | null>(null);
   const [mgrLoading, setMgrLoading] = useState(false);
   const [vibro, setVibro] = useState(() => hapticsEnabled());
+  const [notifyOn, setNotifyOn] = useState(() => notificationsEnabled());
 
   const handleConfirmReset = async () => {
     setResetting(true);
@@ -254,6 +261,26 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
               className={`text-[11px] font-bold ${vibro ? 'text-emerald-400' : 'text-slate-500'}`}
             >
               {vibro ? 'ВКЛ' : 'ВЫКЛ'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!notificationsSupported()}
+            onClick={async () => {
+              const next = await setNotificationsEnabled(!notifyOn);
+              setNotifyOn(next);
+            }}
+            className={`w-full flex items-center justify-between bg-[#0B1120] border border-slate-800 rounded-xl px-3 py-2 text-xs ${
+              notificationsSupported() ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
+            }`}
+          >
+            <span className="flex items-center gap-2 text-slate-200 font-semibold">
+              <Bell className="w-3.5 h-3.5 text-amber-300" />
+              Уведомления о расчётах
+            </span>
+            <span className={`text-[11px] font-bold ${notifyOn ? 'text-emerald-400' : 'text-slate-500'}`}>
+              {notificationsSupported() ? (notifyOn ? 'ВКЛ' : 'ВЫКЛ') : 'НЕДОСТУПНО'}
             </span>
           </button>
 

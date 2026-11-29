@@ -34,6 +34,9 @@ export const createForecastSchema = z.object({
   durationSec: z.number().int().positive().max(24 * 3600),
   stake: z.number().finite().min(0.01).max(1_000_000),
   quoteId: z.string().trim().max(64).optional(),
+  // Дневник прогнозов: необязательный тег причины входа и заметка
+  tag: z.enum(['SIGNAL', 'TREND', 'LEVEL', 'RANGE', 'TEST']).nullish(),
+  note: z.string().trim().max(140).nullish(),
 });
 
 export const chatAttachmentSchema = z.object({

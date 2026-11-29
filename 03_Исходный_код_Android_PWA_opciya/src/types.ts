@@ -79,6 +79,17 @@ export interface CorridorQuote {
   unavailableReason?: string;
 }
 
+/** Теги дневника прогнозов (необязательная причина входа) */
+export const FORECAST_TAGS = [
+  { code: 'SIGNAL', label: 'По сигналу' },
+  { code: 'TREND', label: 'Тренд' },
+  { code: 'LEVEL', label: 'Уровень S/R' },
+  { code: 'RANGE', label: 'Коридор/флэт' },
+  { code: 'TEST', label: 'Тест' },
+] as const;
+
+export type ForecastTag = (typeof FORECAST_TAGS)[number]['code'];
+
 export interface Forecast {
   id: string;
   clientRequestId: string;
@@ -102,6 +113,10 @@ export interface Forecast {
   netDelta: number;
   feedMode: FeedMode;
   algoVersion?: string;
+  /** Причина входа из дневника прогнозов */
+  tag?: ForecastTag | null;
+  /** Короткая заметка к прогнозу */
+  note?: string | null;
 }
 
 export interface LedgerEntry {

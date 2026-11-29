@@ -5,6 +5,7 @@ import {
   CorridorQuote,
   Direction,
   FeedMode,
+  ForecastTag,
   Forecast,
   InstrumentConfig,
   LedgerEntry,
@@ -162,6 +163,8 @@ export const api = {
     durationSec: number;
     stake: number;
     quoteId?: string;
+    tag?: ForecastTag | null;
+    note?: string | null;
   }) =>
     apiFetch<{ forecast: Forecast; balance: number; lockedStake: number }>('/api/v1/forecasts', {
       method: 'POST',

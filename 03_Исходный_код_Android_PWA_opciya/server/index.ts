@@ -274,13 +274,15 @@ app.post('/api/v1/forecasts', limitForecast, validateBody(createForecastSchema),
     return;
   }
 
-  const { clientRequestId, symbol, direction, durationSec, stake, quoteId } = req.body as {
+  const { clientRequestId, symbol, direction, durationSec, stake, quoteId, tag, note } = req.body as {
     clientRequestId?: string;
     symbol?: string;
     direction?: Direction;
     durationSec?: number;
     stake?: number;
     quoteId?: string;
+    tag?: Forecast['tag'];
+    note?: string | null;
   };
 
   if (!clientRequestId || !symbol || !direction || !durationSec || typeof stake !== 'number') {
@@ -406,6 +408,8 @@ app.post('/api/v1/forecasts', limitForecast, validateBody(createForecastSchema),
     netDelta: -roundedStake,
     feedMode: marketData.feedMode,
     algoVersion,
+    tag: tag ?? null,
+    note: note && note.trim() ? note.trim().slice(0, 140) : null,
   };
 
   store.appendLedger(
