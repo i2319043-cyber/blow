@@ -24,6 +24,8 @@ from pathlib import Path
 
 SIGNING_BLOCK = """    signingConfigs {
         release {
+            // Явный тип: keystore может быть создан openssl/keytool (PKCS12)
+            storeType "PKCS12"
             storeFile file(project.property("OPCIYA_STORE_FILE"))
             storePassword project.property("OPCIYA_STORE_PASSWORD")
             keyAlias project.property("OPCIYA_KEY_ALIAS")

@@ -25,3 +25,9 @@ coverage/
 03_Исходный_код_Android_PWA_opciya/deploy/certs/
 *.pem
 *.key
+
+# Приватный ключ подписи APK и рабочие файлы его генерации — НИКОГДА в git
+.keystore-work/
+*.keystore
+*.p12
+*.b64
