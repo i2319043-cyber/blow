@@ -1115,3 +1115,36 @@ GitHub недоступно), поэтому диагностика идёт ч�
 - Web Push (VAPID + подписки + уведомление о расчёте) — **не сделано**, вынесено отдельно:
   в APK WebView Web Push не работает без FCM, то есть это две интеграции, а не одна.
 - Release-подпись APK (keystore в secrets, `versionCode`, draft release) — **не сделано** в этом заходе.
+
+## 26. Изменения v3.18 — release-подпись APK
+
+### 26.1 Зачем
+
+Отладочный APK (`assembleDebug`) подписан debug-ключом и помечен `debuggable`: им нельзя
+обновить установленное приложение другим ключом и его не стоит раздавать людям. Для раздачи нужен
+release-keystore, растущий `versionCode` и проверка подписи.
+
+### 26.2 Что сделано
+
+- `scripts/patch-android-release.py` — патч сгенерированного `android/app/build.gradle`:
+  `versionCode` из env, `versionName` из `package.json`, блок `signingConfigs.release`
+  (читает `OPCIYA_*` из `gradle.properties`), ссылка в `buildTypes.release`. Идемпотентен.
+  **Проверено на реальном шаблоне Capacitor** (`npx cap add android` в /tmp): первый запуск
+  вставляет блок, второй не дублирует, `versionCode` обновляется.
+- `.github/workflows/build.yml` — второй джоб `signed release APK`:
+  проверка секретов → `cap add/sync` → keystore в `$RUNNER_TEMP` (base64 из secrets) →
+  `gradlew assembleRelease` → `apksigner verify --print-certs` с падением, если подпись
+  отладочная → артефакт `opciya-release-apk` → черновик релиза на теге.
+  Без секретов джоб завершается с `::notice::` (CI не краснеет), отладочная сборка работает как раньше.
+- `versionCode` = `github.run_number` (растёт сам), `versionName` = `package.json` (3.18.0).
+- `ANDROID_APK.md` — раздел «Release-подпись»: генерация keystore, четыре секрета, что делает CI,
+  локальная подпись без CI, предупреждение о потере keystore.
+
+### 26.3 Что нужно от владельца
+
+Создать keystore и добавить 4 секрета (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). До их появления release-джоб пропускается —
+это ожидаемое состояние, а не ошибка.
+
+Локально Gradle не запускался (в песочнице нет Android SDK/JDK): проверены только патч-скрипт
+на реальном шаблоне и YAML. Сборка release APK будет проверена в CI после добавления секретов.

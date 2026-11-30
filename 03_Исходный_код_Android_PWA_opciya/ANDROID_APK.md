@@ -53,6 +53,68 @@ cd android && ./gradlew assembleDebug   # apk в android/app/build/outputs/apk/d
 и подхватывает ровно три плагина (`app@7.1.2`, `haptics@7.0.5`, `status-bar@7.0.6`).
 Сама Gradle-сборка APK здесь не выполнялась — нет Android SDK, это шаг на машине разработчика.
 
+## Release-подпись (v3.18)
+
+Отладочный APK ставится только «на себя», а обновить им установленное приложение нельзя и
+публиковать его нельзя (`debuggable`, отладочный ключ). Для раздачи людям нужен **release-keystore**.
+
+### 1. Один раз: создать keystore
+
+```bash
+keytool -genkeypair -v \
+  -keystore opciya-release.keystore \
+  -alias opciya \
+  -keyalg RSA -keysize 4096 -validity 10000 \
+  -dname "CN=Opciya, O=Opciya Training, C=RU"
+```
+
+Пароли придумайте длинные и сохраните в менеджере секретов.
+
+> **Критично:** этот файл и пароли — единственный способ выпускать обновления. Потеря keystore =
+> приложение нельзя обновить у уже установивших (придётся менять `applicationId`, а это новый APK).
+> Храните копию вне репозитория и вне CI.
+
+### 2. Добавить секреты в GitHub
+
+`base64 -w0 opciya-release.keystore` (macOS: `base64 -i … | tr -d '\n'`) → **Settings → Secrets and
+variables → Actions**:
+
+| Секрет | Значение |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | содержимое keystore в base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | пароль хранилища |
+| `ANDROID_KEY_ALIAS` | `opciya` |
+| `ANDROID_KEY_PASSWORD` | пароль ключа |
+
+Пока секретов нет, джоб `signed release APK` честно пропускается с подсказкой в аннотации,
+а отладочная сборка продолжает работать.
+
+### 3. Что делает CI
+
+- `versionCode` = номер прогона (`github.run_number`) — растёт сам, обновления «видны» Android;
+- `versionName` — версия из `package.json`;
+- keystore кладётся в `$RUNNER_TEMP` (не в проект), пароли — в `android/gradle.properties`;
+- `scripts/patch-android-release.py` вставляет `signingConfigs.release` в сгенерированный
+  `android/app/build.gradle` (каталог не хранится в git, патч детерминированный и идемпотентный);
+- `gradlew assembleRelease`, затем `apksigner verify` — **сборка падает, если APK подписан debug-ключом**;
+- артефакт `opciya-release-apk` (30 дней); на теге — черновик релиза GitHub.
+
+### 4. Локальная подпись (без CI)
+
+```bash
+npm run build && npx cap add android && npx cap sync android
+cat >> android/gradle.properties <<EOF
+OPCIYA_STORE_FILE=$PWD/opciya-release.keystore
+OPCIYA_STORE_PASSWORD=…
+OPCIYA_KEY_ALIAS=opciya
+OPCIYA_KEY_PASSWORD=…
+EOF
+VERSION_CODE=1 VERSION_NAME=3.18.0 python3 scripts/patch-android-release.py android/app/build.gradle
+cd android && ./gradlew assembleRelease
+```
+
+APK: `android/app/build/outputs/apk/release/app-release.apk`.
+
 ## Установка как PWA (без Play Market)
 
 1. Открыть приложение в Chrome на Android по HTTPS.
@@ -71,5 +133,7 @@ cd android && ./gradlew assembleDebug   # apk в android/app/build/outputs/apk/d
 
 - HTTPS обязателен для установки PWA и для service worker (на localhost — исключение).
 - Вопрос хостинга отложен: в `capacitor.config.ts` поле `server.url` закомментировано.
+- Release-сборка без keystore не подписывается: CI пропускает её, пока не заданы четыре секрета.
+- Play Market не используется: APK раздаётся файлом / через GitHub Releases (draft на теге).
 - Папка `android/` не хранится в git: её содержимое генерируется `cap add android` и должно
   пересобираться после смены плагинов.
