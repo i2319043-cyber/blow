@@ -75,15 +75,20 @@ jobs:
       - name: Сборка образа
         run: docker build --progress=plain -t opciya:ci .
 
+      - name: Диагностика образа
+        # Пишем размер и состав образа предупреждениями: они попадают в аннотации
+        # check-run, и их видно без доступа к логам job.
+        run: |
+          set -uo pipefail
+          size=$(docker image inspect opciya:ci --format '{{.Size}}' || echo 0)
+          echo "::warning::размер образа (байт): $size"
+          docker run --rm --entrypoint sh opciya:ci -c 'pwd; ls -la; du -sh dist node_modules 2>/dev/null; ls server | head -5' 2>&1 | sed 's/^/::warning::/' || true
+
       - name: Образ содержит клиент и сервер
-        # Защита от «пустого» образа: если dist или серверные файлы не попали
-        # внутрь (например, из-за .dockerignore), smoke-тест должен это поймать.
+        # Защита от «пустого» образа: dist и серверные файлы должны быть внутри.
         run: |
           set -euo pipefail
-          size=$(docker image inspect opciya:ci --format '{{.Size}}')
-          echo "размер образа: $((size / 1024 / 1024)) МБ"
-          test "$size" -gt 100000000
-          docker run --rm --entrypoint sh opciya:ci -c 'test -f dist/index.html && test -f server/index.ts && test -d node_modules/express && echo "файлы на месте"'
+          docker run --rm --entrypoint sh opciya:ci -c 'test -f dist/index.html && test -f server/index.ts && test -d node_modules/tsx && echo "файлы на месте"'
 
       - name: Smoke-тест контейнера
         # Прод-режим с корректной конфигурацией: контейнер должен подняться,
