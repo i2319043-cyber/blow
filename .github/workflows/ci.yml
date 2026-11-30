@@ -1,8 +1,14 @@
-# CI приложения «Опция» (Этап 5).
+# CI приложения «Опция» (Этап 5, дополнено в v3.16).
 #
-# Один джоб: typecheck → тесты → сборка. Почему не матрица версий Node:
-# сервер использует `node:sqlite` (стабилен с Node 22) и требует >= 22,
-# поэтому фиксируем одну версию — ту же, что в README и на стенде.
+# Два джоба:
+#  • build-test — typecheck → тесты → сборка (обязательный);
+#  • docker — сборка образа для хостинга и smoke-проверка контейнера.
+#    Локально Docker нет, поэтому Dockerfile проверяется здесь: если он
+#    сломается, это выяснится до выкатки на VPS, а не во время неё.
+#
+# Почему не матрица версий Node: сервер использует `node:sqlite` (стабилен с
+# Node 22) и требует >= 22, поэтому фиксируем одну версию — ту же, что в README
+# и на стенде.
 name: CI
 
 on:
@@ -55,3 +61,55 @@ jobs:
           name: opciya-dist
           path: 03_Исходный_код_Android_PWA_opciya/dist
           retention-days: 7
+
+  docker:
+    name: docker build · smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 03_Исходный_код_Android_PWA_opciya
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Сборка образа
+        run: docker build -t opciya:ci .
+
+      - name: Smoke-тест контейнера
+        # Прод-режим с корректной конфигурацией: контейнер должен подняться,
+        # пройти проверки конфигурации и ответить на readiness-проверку.
+        working-directory: 03_Исходный_код_Android_PWA_opciya
+        run: |
+          set -euo pipefail
+          docker run -d --name opciya-ci -p 3001:3001 \
+            -e SESSION_SECRET="$(openssl rand -hex 32)" \
+            -e MANAGER_LOGIN=boss \
+            -e MANAGER_PASSWORD_HASH='scrypt$00112233445566778899aabbccddeeff$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' \
+            -e MANAGER_TOTP_SECRET=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ \
+            -e ALLOWED_ORIGINS=https://opciya.example.com \
+            -e STORE_SAVE_DEBOUNCE_MS=2000 \
+            opciya:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3001/api/v1/ready > ready.json 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat ready.json
+          grep -q '"ready":true' ready.json
+          curl -fsS http://127.0.0.1:3001/api/v1/version
+          docker logs opciya-ci | tail -20
+
+      - name: Остановка контейнера
+        if: always()
+        run: docker rm -f opciya-ci || true
+
+      - name: Проверка отказа старта с дефолтным конфигом
+        # В прод-режиме без SESSION_SECRET и учётных данных руководителя сервер
+        # обязан упасть на проверках конфигурации, а не подняться «как получится».
+        run: |
+          set -euo pipefail
+          if docker run --rm -e NODE_ENV=production -e SERVE_STATIC=1 opciya:ci; then
+            echo "ОШИБКА: сервер стартовал в проде без секрета и учётных данных"
+            exit 1
+          else
+            echo "OK: старт с дефолтным конфигом отклонён"
+          fi

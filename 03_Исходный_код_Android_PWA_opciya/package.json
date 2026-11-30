@@ -15,7 +15,8 @@
     "test:watch": "vitest",
     "ci": "npm run typecheck && npm test && npm run build",
     "cap:sync": "npm run build && cap sync android",
-    "cap:open": "cap open android"
+    "cap:open": "cap open android",
+    "manager:credentials": "tsx server/tools/managerCredentials.ts"
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",

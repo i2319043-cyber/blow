@@ -25,6 +25,9 @@ import { isSettlementLate, resolveOutcome, settlementMaxDelayMs } from './settle
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
 import { rateLimit, rateLimitStats } from './rateLimit.js';
+import { formatIssues, hasErrors, readConfig, validateConfig } from './config.js';
+import { accessLog } from './accessLog.js';
+import { readDemoManagerCode, readManagerCredentials, verifyManagerLogin } from './managerAuth.js';
 import { sanitizeImage, securityHeaders } from './images.js';
 import {
   authSessionSchema,
@@ -60,13 +63,30 @@ import {
 const PORT = Number(process.env.API_PORT || 3001);
 const ALLOWED_DURATIONS = new Set(DURATION_OPTIONS.map((d) => d.sec));
 
-const PRODUCTION_MODE = process.env.NODE_ENV === 'production' || process.env.SERVE_STATIC === '1';
+const CONFIG = readConfig();
+
+/** true с момента SIGTERM/SIGINT: readiness сразу начинает отдавать 503. */
+let serverShuttingDown = false;
+const PRODUCTION_MODE = CONFIG.production;
 
 const app = express();
 app.set('trust proxy', true);
 app.set('x-powered-by', false);
 app.use(securityHeaders(PRODUCTION_MODE));
-app.use(cors());
+app.use(accessLog({ format: CONFIG.logFormat }));
+/**
+ * CORS: в проде — только свои домены и WebView мобильного приложения,
+ * вне прода — любые источники (Vite-прокси, локальные стенды).
+ * `origin: true` в cors() отражает запрошенный Origin, поэтому список
+ * проверяется самим cors, а не нами вручную.
+ */
+app.use(
+  cors(
+    CONFIG.corsOrigins === '*'
+      ? { origin: true }
+      : { origin: CONFIG.corsOrigins, optionsSuccessStatus: 204 },
+  ),
+);
 app.use(express.json({ limit: '8mb' }));
 
 // Лимиты частоты запросов: вход защищаем от подбора, действия — от флуда.
@@ -189,10 +209,21 @@ function getSystemStatus(): SystemStatus {
 // CLIENT API (/api/v1/*) — Приложение №1 («Опция»)
 // ============================================================
 
+/**
+ * Версия приложения для проверки «что развёрнуто на хосте».
+ * Не тянем package.json в рантайм: при сборке dist он не копируется.
+ */
+const APP_VERSION = process.env.APP_VERSION || '3.16.0';
+const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
+const STARTED_AT = Date.now();
+
 app.get('/api/v1/health', (_req, res) => {
   res.json({
     ok: true,
     app: 'Опция',
+    version: APP_VERSION,
+    commit: APP_COMMIT,
+    uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
     stage: 1,
     mode: 'educational_virtual_points',
     system: getSystemStatus(),
@@ -204,7 +235,54 @@ app.get('/api/v1/health', (_req, res) => {
     },
     /** Где считается лимит: redis (общий для инстансов) или memory (локальный). */
     rateLimit: rateLimitStats(),
+    /** Как устроен вход руководителя: credentials (пароль+TOTP) | demo | disabled */
+    managerAuth: CONFIG.managerAuth,
+    node: process.version,
   });
+});
+
+/**
+ * Readiness-проверка для хостинга (Caddy/healthcheck/монитор).
+ * Отличается от health: отвечает 503, когда инстанс не должен принимать
+ * трафик — идёт остановка или каталог данных недоступен для записи.
+ * Состояние фида намеренно не влияет: демо-режим и закрытый рынок — норма.
+ */
+app.get('/api/v1/ready', (_req, res) => {
+  const storage = store.storageInfo();
+  const dataDir = (() => {
+    try {
+      return fs.existsSync(path.dirname(storage.path)) ? path.dirname(storage.path) : null;
+    } catch {
+      return null;
+    }
+  })();
+  let storageWritable = false;
+  try {
+    if (dataDir) {
+      fs.accessSync(dataDir, fs.constants.W_OK);
+      storageWritable = true;
+    }
+  } catch {
+    storageWritable = false;
+  }
+
+  const shuttingDown = serverShuttingDown;
+  const ready = storageWritable && !shuttingDown;
+  res.status(ready ? 200 : 503).json({
+    ok: ready,
+    ready,
+    version: APP_VERSION,
+    checks: {
+      storage: storageWritable ? 'ok' : 'unwritable',
+      storageBackend: storage.backend,
+      shuttingDown,
+    },
+    uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
+  });
+});
+
+app.get('/api/v1/version', (_req, res) => {
+  res.json({ version: APP_VERSION, commit: APP_COMMIT, node: process.version });
 });
 
 /**
@@ -273,16 +351,64 @@ app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (re
  * котировки, исходы, границы коридора или историю — таких эндпоинтов нет.
  */
 app.post('/api/v1/auth/manager-session', limitManagerAuth, validateBody(managerSessionSchema), (req, res) => {
-  const { managerCode } = req.body as { managerCode?: string };
-  const expected = process.env.MANAGER_DEMO_CODE || 'DEMO-MANAGER';
-  if (typeof managerCode !== 'string' || !safeEqual(managerCode, expected)) {
+  const body = req.body as { managerCode?: string; login?: string; password?: string; totp?: string };
+  const ttlMs = 2 * 60 * 60 * 1000; // 2 часа
+
+  // Основной путь: логин + пароль (scrypt) + TOTP. Используется на VPS.
+  const credentials = readManagerCredentials();
+  if (credentials) {
+    const result = verifyManagerLogin(
+      { login: body.login ?? '', password: body.password ?? '', totp: body.totp },
+      credentials,
+    );
+    if (result === 'totp_required') {
+      res.status(401).json({
+        error: 'MANAGER_TOTP_REQUIRED',
+        message: 'Введите код из приложения-аутентификатора.',
+      });
+      return;
+    }
+    if (result === 'totp_invalid') {
+      res.status(401).json({
+        error: 'MANAGER_TOTP_INVALID',
+        message: 'Неверный или просроченный код подтверждения.',
+      });
+      return;
+    }
+    if (result !== 'ok') {
+      res.status(401).json({
+        error: 'MANAGER_CODE_INVALID',
+        message: 'Неверный логин или пароль руководителя.',
+      });
+      return;
+    }
+    const auth = issueAuthPair(`manager:${credentials.login}`, 'MANAGER', true, ttlMs);
+    res.json({
+      ...auth,
+      role: 'MANAGER',
+      note: credentials.totpSecret
+        ? 'Вход руководителя: пароль + одноразовый код (TOTP).'
+        : 'Вход руководителя: только пароль — включите MANAGER_TOTP_SECRET на проде.',
+    });
+    return;
+  }
+
+  // Стенд/пилот: демо-код. В проде этот путь выключен, если нет ALLOW_DEMO_MANAGER=1.
+  const demoCode = readDemoManagerCode();
+  if (!demoCode) {
+    res.status(503).json({
+      error: 'MANAGER_AUTH_DISABLED',
+      message: 'Вход руководителя не настроен: задайте MANAGER_LOGIN и MANAGER_PASSWORD_HASH.',
+    });
+    return;
+  }
+  if (typeof body.managerCode !== 'string' || !safeEqual(body.managerCode, demoCode)) {
     res.status(401).json({
       error: 'MANAGER_CODE_INVALID',
       message: 'Неверный код доступа руководителя.',
     });
     return;
   }
-  const ttlMs = 2 * 60 * 60 * 1000; // 2 часа
   const auth = issueAuthPair('mgr-demo-001', 'MANAGER', true, ttlMs);
   res.json({
     ...auth,
@@ -1224,6 +1350,33 @@ signalEngine.on('signalsUpdated', () => {
 });
 
 async function main() {
+  // Проверки конфигурации — до первого сетевого байта: в проде с дефолтным
+  // секретом, демо-кодом руководителя или legacy-идентификацией не стартуем.
+  const configIssues = validateConfig();
+  for (const line of formatIssues(configIssues)) {
+    const stream = line.startsWith('[error]') ? console.error : console.warn;
+    stream(`[config] ${line}`);
+  }
+  if (hasErrors(configIssues)) {
+    console.error('[config] Старт остановлен: исправьте пункты с уровнем error (см. deploy/opciya.env.example).');
+    process.exit(1);
+  }
+  console.log(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'info',
+      msg: 'boot',
+      version: APP_VERSION,
+      commit: APP_COMMIT,
+      production: CONFIG.production,
+      managerAuth: CONFIG.managerAuth,
+      cors: CONFIG.corsOrigins === '*' ? '*' : CONFIG.corsOrigins,
+      logFormat: CONFIG.logFormat,
+      dataDir: process.env.DATA_DIR || null,
+      storeBackend: process.env.STORE_BACKEND || 'sqlite',
+    }),
+  );
+
   configureSessionSecret(store.getSessionSecret());
   // Нумерация тиков продолжается во времени: номер запуска хранится в сторе.
   marketData.setBootSeq(store.getBootSeq());
@@ -1243,6 +1396,7 @@ async function main() {
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    serverShuttingDown = true;
     console.log(`[opciya-api] ${signal} — завершаю работу`);
     marketData.stop?.();
     try {

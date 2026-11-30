@@ -18,9 +18,26 @@ export const authSessionSchema = z.object({
   acceptEduMode: z.boolean().optional(),
 });
 
-export const managerSessionSchema = z.object({
-  managerCode: z.string().min(1).max(128),
-});
+/**
+ * Вход руководителя (Приложение №2). Два варианта тела:
+ *  • { login, password, totp? } — реальный вход на VPS (scrypt + TOTP);
+ *  • { managerCode } — демо-стенд вне прода.
+ * Разделение на union, чтобы клиент не мог «подмешать» лишние поля.
+ */
+export const managerSessionSchema = z.union([
+  z.object({
+    login: z.string().trim().min(1).max(64),
+    password: z.string().min(8).max(200),
+    totp: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Код подтверждения — 6 цифр')
+      .optional(),
+  }),
+  z.object({
+    managerCode: z.string().min(1).max(128),
+  }),
+]);
 
 /** Обмен refresh-токена (Этап 4): opaque base64url, 43 символа. */
 export const refreshTokenSchema = z.object({

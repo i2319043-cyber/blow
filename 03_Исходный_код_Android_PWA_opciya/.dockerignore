@@ -1,0 +1,18 @@
+# В образ не должны попадать локальные артефакты: они тянут контекст сборки,
+# а данные и секреты вообще не должны покидать хост.
+node_modules
+dist
+coverage
+.vitest
+android
+server/data
+tests
+docs
+deploy/certs
+deploy/.env
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.git

@@ -136,7 +136,44 @@ async function refreshSession(): Promise<boolean> {
   return refreshInFlight;
 }
 
-/** Токен руководителя для Приложения №2 (демо-код на стенде). */
+/** Учётные данные руководителя для Приложения №2 (VPS: логин + пароль + TOTP). */
+export interface ManagerLoginInput {
+  login: string;
+  password: string;
+  /** Одноразовый код; нужен, если на сервере задан MANAGER_TOTP_SECRET */
+  totp?: string;
+}
+
+/**
+ * Приложение №2 регистрирует здесь способ входа. Функция вызывается лениво,
+ * чтобы код из аутентификатора запрашивался в момент обновления токена.
+ * Если провайдера нет — используется демо-код (стенд).
+ */
+let managerCredentialsProvider: (() => ManagerLoginInput | null) | null = null;
+
+export function setManagerCredentialsProvider(provider: (() => ManagerLoginInput | null) | null): void {
+  managerCredentialsProvider = provider;
+  // Смена учётных данных = смена пользователя: старые токены не переиспользуем
+  managerToken = null;
+  managerTokenExp = 0;
+  managerRefresh = null;
+  managerRefreshExp = 0;
+}
+
+function managerLoginBody(): Record<string, string> {
+  const credentials = managerCredentialsProvider?.();
+  if (credentials && credentials.login && credentials.password) {
+    return {
+      login: credentials.login,
+      password: credentials.password,
+      ...(credentials.totp ? { totp: credentials.totp } : {}),
+    };
+  }
+  const demoCode = (window as unknown as { __managerCode?: string }).__managerCode;
+  return { managerCode: demoCode || 'DEMO-MANAGER' };
+}
+
+/** Токен руководителя для Приложения №2 (VPS — учётные данные, стенд — демо-код). */
 let managerToken: string | null = null;
 let managerTokenExp = 0;
 /** Refresh руководителя живёт 8 часов и не смешивается с пользовательским. */
@@ -178,7 +215,7 @@ async function ensureManagerToken(): Promise<string | null> {
     const res = await fetch('/api/v1/auth/manager-session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ managerCode: (window as unknown as { __managerCode?: string }).__managerCode || 'DEMO-MANAGER' }),
+      body: JSON.stringify(managerLoginBody()),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as AuthPair;

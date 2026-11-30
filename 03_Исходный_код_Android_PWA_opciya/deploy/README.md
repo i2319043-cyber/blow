@@ -52,6 +52,48 @@ systemctl status opciya
 
 Caddy ставится штатно (`apt install caddy`), конфиг — `deploy/Caddyfile` в `/etc/caddy/Caddyfile`.
 
+## Вход руководителя (Приложение №2)
+
+В проде вход по демо-коду выключен: сервер не поднимется без реальных учётных данных
+(либо без явного `ALLOW_DEMO_MANAGER=1` для пилота, с предупреждением в логах).
+
+```bash
+# 1) сгенерировать хеш пароля и секрет TOTP (пароль вводится скрыто)
+read -rs -p "Пароль руководителя: " PW && printf '%s\n' "$PW" | \
+  npx tsx server/tools/managerCredentials.ts --login boss
+# 2) полученные MANAGER_LOGIN / MANAGER_PASSWORD_HASH / MANAGER_TOTP_SECRET
+#    вписать в /etc/opciya.env, перезапустить сервис
+# 3) ссылку otpauth:// открыть в аутентификаторе (или ввести секрет вручную)
+# 4) проверить синхронизацию часов:
+MANAGER_TOTP_SECRET=<секрет> npx tsx server/tools/managerCredentials.ts --login boss --verify <код из приложения>
+```
+
+API входа: `POST /api/v1/auth/manager-session {login, password, totp}` →
+`sessionToken` (роль MANAGER, mfa) + refresh. Возможные ответы: `401 MANAGER_TOTP_REQUIRED`,
+`401 MANAGER_TOTP_INVALID`, `401 MANAGER_CODE_INVALID`, `503 MANAGER_AUTH_DISABLED`.
+
+Приложение №2 получает способ входа через `setManagerCredentialsProvider(() => ({login, password, totp}))`
+из `src/api.ts`; без провайдера используется демо-код (стенд).
+
+## Готовность и мониторинг
+
+| Эндпоинт | Что означает |
+|---|---|
+| `/api/v1/health` | процесс жив, режим фида, хранилище, лимиты, `managerAuth`, версия |
+| `/api/v1/ready` | можно принимать трафик: каталог данных пишется, остановка не начата; 503 в обратном случае |
+| `/api/v1/version` | `{version, commit, node}` — что именно развёрнуто |
+
+Для Caddy/healthcheck контейнера используйте `/api/v1/ready`, для внешнего монитора —
+`/health` (он дешевле и не зависит от записи на диск).
+
+Логи — JSON-строки (`LOG_FORMAT=json`): `{"msg":"request","id":…,"method":…,"path":…,"status":…,"ms":…,"ip":…}`.
+Ответы 5xx пишутся уровнем `error` — на них ставится алерт. `X-Request-Id` возвращается клиенту,
+поэтому жалобу пользователя можно найти в логах по идентификатору.
+
+В проде сервер **не стартует** при проблемах конфигурации: короткий/дефолтный `SESSION_SECRET`,
+отсутствие учётных данных руководителя, `ALLOW_LEGACY_IDENTITY=1`, битый `MANAGER_PASSWORD_HASH`.
+Предупреждения (не блокируют старт): CORS `*`, `STORE_BACKEND=json`, дебаунс < 500 мс, нет `DATA_DIR`.
+
 ## Обновление (2–5 секунд простоя)
 
 ```bash

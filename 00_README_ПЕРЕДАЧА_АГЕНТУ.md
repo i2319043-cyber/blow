@@ -995,3 +995,63 @@ LOST вместо VOIDED). Теперь запуск `node <tsx-cli> server/inde
 
 Docker в песочнице отсутствует — compose/Dockerfile не запускались; systemd-юнит и Caddyfile тоже
 не исполнялись (нет systemd/caddy). Все пути и переменные сверены с кодом, `backup.mjs` проверен вживую.
+
+## 24. Изменения v3.16 — приложение под полноценный хостинг (VPS за 5–10 $)
+
+Целевая схема: один VPS с публичным IP, Caddy на 443 (TLS + WSS), Node на loopback.
+Туннель не нужен — он остаётся вариантом только для домашнего пилота (см. ADR-001 §4).
+
+### 24.1 Вход руководителя (Приложение №2) — вместо демо-кода
+
+- `server/totp.ts` — TOTP по RFC 6238 (SHA-1, 30 с, 6 цифр, окно ±1 шаг) + scrypt-хеш пароля
+  (`scrypt$salt$hash`) + `otpauth://`-ссылка. Без внешних зависимостей, проверено векторами RFC 6238.
+- `server/managerAuth.ts` — `verifyManagerLogin()`: логин без учёта регистра, пароль, затем TOTP.
+  При неверном пароле ответ не подсказывает про TOTP (нельзя перебирать пароль в обход второй ступени).
+- `POST /api/v1/auth/manager-session` принимает `{login, password, totp}`; статусы:
+  `401 MANAGER_TOTP_REQUIRED` / `MANAGER_TOTP_INVALID` / `MANAGER_CODE_INVALID`, `503 MANAGER_AUTH_DISABLED`.
+  Демо-код работает только вне прода (или при явном `ALLOW_DEMO_MANAGER=1`).
+- `server/tools/managerCredentials.ts` — генерация хеша и секрета, `--verify <код>` для проверки часов;
+  npm-скрипт `manager:credentials`.
+- Приложение №2: `setManagerCredentialsProvider(() => ({login, password, totp}))` в `src/api.ts`;
+  без провайдера — прежний демо-код (стенд).
+
+### 24.2 Конфигурация и отказоустойчивость старта
+
+`server/config.ts` — `readConfig()` + `validateConfig()`:
+- **error (старт остановлен):** нет/короткий/дефолтный `SESSION_SECRET`; в проде нет `MANAGER_LOGIN` +
+  `MANAGER_PASSWORD_HASH`; битый формат хеша; `ALLOW_LEGACY_IDENTITY=1`; короткий `MANAGER_TOTP_SECRET`;
+- **warn:** CORS `*`, `STORE_BACKEND=json`, дебаунс < 500 мс, нет `DATA_DIR`, демо-вход по разрешению.
+
+Проверено вживую: прод-старт без секрета и учёток завершается кодом 1 с понятными строками
+`[config] [error] …`.
+
+### 24.3 Сеть и CORS
+
+- CORS больше не «все источники»: в проде — `ALLOWED_ORIGINS` (через запятую) **плюс** автоматически
+  `https://localhost` / `capacitor://localhost` (WebView APK; без них приложение падало бы на CORS).
+- Без `ALLOWED_ORIGINS` в проде разрешены только WebView-источники (сайт работает same-origin).
+
+### 24.4 Логи и готовность
+
+- `server/accessLog.ts` — JSON-строка на запрос (`id`, `method`, `path`, `status`, `ms`, `ip`,
+  `rateRemaining`), уровень `error` для 5xx; `X-Request-Id` возвращается клиенту; health-проверки
+  не засоряют лог. `LOG_FORMAT=json|pretty` (json по умолчанию в проде).
+- `/api/v1/health` дополнен `version`, `commit`, `uptimeSec`, `managerAuth`, `node`.
+- Новые `/api/v1/ready` (503 при недоступном для записи каталоге данных или начатой остановке)
+  и `/api/v1/version`.
+- Boot-строка пишется JSON-ом: версия, коммит, режим, CORS, бэкенд стора, каталог данных.
+
+### 24.5 Проверки
+
+Живой прогон прод-режима (`NODE_ENV=production SERVE_STATIC=1`, реальные учётки):
+`/ready` → `{"ready":true,"checks":{"storage":"ok"}}`; `/version` и `/health.managerAuth=credentials` ok;
+CORS: чужой источник отклонён, `https://opciya.example.com` разрешён; вход `boss` + пароль + TOTP → 200
+с ролью MANAGER и refresh; логи — JSON с `request id`; SIGTERM → «остановлено, стор сохранён».
+
+Тесты: `tests/unit/{totp,config,managerAuth}.test.ts` (векторы RFC 6238, проверки конфига, вход)
++ `tests/api/production.test.ts` (ready/version/health, 6 сценариев входа, доступ к Manager API).
+Итого **120 тестов / 10 файлов** (7 unit + 3 API), полный прогон — 110 с.
+
+CI дополнен джобом **docker**: сборка образа, smoke-запуск контейнера с корректным env (проверка
+`/ready`, `/version`), плюс негативная проверка — контейнер без секрета и учёток обязан упасть.
+Локально Docker в песочнице нет, поэтому образ проверяется только в CI.

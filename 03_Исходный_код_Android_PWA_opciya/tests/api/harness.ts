@@ -39,6 +39,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export interface StartOptions {
   /** Переиспользовать каталог данных (проверка перезапуска: прогноз пережил рестарт). */
   dataDir?: string;
+  /** Дополнительные переменные окружения (например, MANAGER_LOGIN/PASSWORD_HASH). */
+  env?: Record<string, string | undefined>;
 }
 
 export async function startQaServer(options: StartOptions = {}): Promise<QaServer> {
@@ -64,6 +66,7 @@ export async function startQaServer(options: StartOptions = {}): Promise<QaServe
       MANAGER_DEMO_CODE: 'QA-MANAGER',
       SESSION_SECRET: 'qa-secret-0123456789abcdef',
       NODE_ENV: 'test',
+      ...options.env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
