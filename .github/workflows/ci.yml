@@ -73,7 +73,17 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Сборка образа
-        run: docker build -t opciya:ci .
+        run: docker build --progress=plain -t opciya:ci .
+
+      - name: Образ содержит клиент и сервер
+        # Защита от «пустого» образа: если dist или серверные файлы не попали
+        # внутрь (например, из-за .dockerignore), smoke-тест должен это поймать.
+        run: |
+          set -euo pipefail
+          size=$(docker image inspect opciya:ci --format '{{.Size}}')
+          echo "размер образа: $((size / 1024 / 1024)) МБ"
+          test "$size" -gt 100000000
+          docker run --rm --entrypoint sh opciya:ci -c 'test -f dist/index.html && test -f server/index.ts && test -d node_modules/express && echo "файлы на месте"'
 
       - name: Smoke-тест контейнера
         # Прод-режим с корректной конфигурацией: контейнер должен подняться,
@@ -95,7 +105,13 @@ jobs:
           done
           cat ready.json
           grep -q '"ready":true' ready.json
+          grep -q '"storage":"ok"' ready.json
+          # Прод раздаёт SPA: корень должен быть 200 и содержать точку монтирования
+          curl -fsS http://127.0.0.1:3001/ | grep -q 'id="root"'
+          # Иммутабельные ассеты и манифест PWA на месте
+          curl -fsS -o /dev/null -w 'manifest %{http_code}\n' http://127.0.0.1:3001/manifest.json
           curl -fsS http://127.0.0.1:3001/api/v1/version
+          curl -fsS http://127.0.0.1:3001/api/v1/health | grep -q '"managerAuth":"credentials"'
           docker logs opciya-ci | tail -20
 
       - name: Остановка контейнера
