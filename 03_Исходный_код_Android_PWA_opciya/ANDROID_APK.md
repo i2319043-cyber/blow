@@ -77,14 +77,21 @@ keytool -genkeypair -v \
 ### 2. Добавить секреты в GitHub
 
 `base64 -w0 opciya-release.keystore` (macOS: `base64 -i … | tr -d '\n'`) → **Settings → Secrets and
-variables → Actions**:
+variables → Actions**.
+
+Обязательных секретов **два** (минимум для телефона):
 
 | Секрет | Значение |
 |---|---|
 | `ANDROID_KEYSTORE_BASE64` | содержимое keystore в base64 |
 | `ANDROID_KEYSTORE_PASSWORD` | пароль хранилища |
-| `ANDROID_KEY_ALIAS` | `opciya` |
-| `ANDROID_KEY_PASSWORD` | пароль ключа |
+
+Необязательные (если не заданы: alias `opciya`, пароль ключа = паролю хранилища):
+
+| Секрет | Значение |
+|---|---|
+| `ANDROID_KEY_ALIAS` | alias ключа, по умолчанию `opciya` |
+| `ANDROID_KEY_PASSWORD` | пароль ключа, по умолчанию равен паролю хранилища |
 
 Пока секретов нет, джоб `signed release APK` честно пропускается с подсказкой в аннотации,
 а отладочная сборка продолжает работать.
