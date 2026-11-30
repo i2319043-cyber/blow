@@ -166,6 +166,13 @@ export function validateConfig(env: NodeJS.ProcessEnv = process.env): ConfigIssu
       message: 'CORS открыт для любых источников — на проде перечислите домены через запятую.',
     });
   }
+  if (production && env.ALLOW_LEGACY_AUTH === '1') {
+    issues.push({
+      level: 'warn',
+      key: 'ALLOW_LEGACY_AUTH',
+      message: 'Вход по контакту (/auth/session) включён в проде: любой, кто знает чужой контакт, войдёт в аккаунт. Только для пилота.',
+    });
+  }
   if (production && env.ALLOW_LEGACY_IDENTITY === '1') {
     issues.push({
       level: 'error',

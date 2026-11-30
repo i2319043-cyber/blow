@@ -220,13 +220,21 @@ export interface UserAccount {
   consent152FzAt: number;
   eduModeAcceptedAt: number;
   createdAt: number;
+  /** Логин для входа (v3.17). null — учётная запись без пароля (legacy/демо). */
+  login?: string | null;
+  /** Время удаления аккаунта пользователем; данные анонимизированы. */
+  deletedAt?: number | null;
+  /** Код инвайта, по которому зарегистрирован (для аудита руководителя). */
+  inviteCode?: string | null;
+  /** scrypt-хеш пароля (v3.17). В клиентские ответы не попадает (см. sanitizeUser). */
+  passwordHash?: string | null;
 }
 
 export interface AdminAuditEntry {
   id: number;
   actorId: string;
   actorName: string;
-  actionType: 'USER_BLOCK' | 'USER_UNBLOCK' | 'VIEW_PROFILE' | 'CHAT_REPLY';
+  actionType: 'USER_BLOCK' | 'USER_UNBLOCK' | 'VIEW_PROFILE' | 'CHAT_REPLY' | 'INVITE_CREATED';
   targetUserId: string;
   reason: string;
   createdAt: number;

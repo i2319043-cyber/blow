@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
 import { SqliteStore } from './db.js';
 import type { RefreshRecord } from './refreshTokens.js';
+import {
+  checkInvite,
+  generateInviteCode,
+  inviteExpiry,
+  normalizeInviteCode,
+  type InviteRecord,
+} from './invites.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
@@ -75,6 +82,8 @@ interface PersistedData {
      * работать одинаково в SQLite- и JSON-бэкенде без миграции схемы.
      */
     refreshTokens?: RefreshRecord[];
+    /** Инвайт-коды (v3.17). Хранятся в meta — схема SQLite не меняется. */
+    invites?: InviteRecord[];
   };
 }
 
@@ -394,6 +403,149 @@ export class AppStore {
 
   public getDefaultUser(): UserAccount {
     return this.data.users[0];
+  }
+
+  // ---------- Инвайты и учётные записи (v3.17) ----------
+
+  /** Все инвайты, новые сверху. */
+  public listInvites(): InviteRecord[] {
+    return [...(this.data.meta?.invites ?? [])].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /**
+   * Создание партии инвайтов. Код генерируется заново при коллизии
+   * (вероятность ничтожна, но проверка дешёвая).
+   */
+  public createInvites(options: {
+    count: number;
+    note: string;
+    days: number;
+    createdBy: string;
+    now?: number;
+  }): InviteRecord[] {
+    const now = options.now ?? Date.now();
+    const existing = new Set((this.data.meta?.invites ?? []).map((i) => i.code));
+    const created: InviteRecord[] = [];
+    for (let i = 0; i < options.count; i += 1) {
+      let code = generateInviteCode();
+      while (existing.has(code)) code = generateInviteCode();
+      existing.add(code);
+      created.push({
+        code,
+        note: options.note,
+        createdAt: now,
+        createdBy: options.createdBy,
+        expiresAt: inviteExpiry(now, options.days),
+        maxUses: 1,
+        uses: 0,
+        usedBy: [],
+        usedAt: null,
+        revokedAt: null,
+        revokedBy: null,
+      });
+    }
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), invites: [...(this.data.meta?.invites ?? []), ...created] };
+    this.scheduleSave();
+    return created;
+  }
+
+  /** Поиск по коду в любом написании (регистр, дефисы, пробелы). */
+  public findInvite(code: string): InviteRecord | null {
+    const normalized = normalizeInviteCode(code);
+    if (!normalized) return null;
+    return (this.data.meta?.invites ?? []).find((i) => i.code === normalized) ?? null;
+  }
+
+  /**
+   * Погашение инвайта. Проверка и запись — в одном месте, чтобы нельзя было
+   * погасить один код дважды параллельными запросами.
+   */
+  public consumeInvite(code: string, userId: string, now = Date.now()): InviteRecord | null {
+    const invite = this.findInvite(code);
+    if (!checkInvite(invite, now).ok || !invite) return null;
+    invite.uses += 1;
+    invite.usedBy = [...invite.usedBy, userId];
+    invite.usedAt = now;
+    this.scheduleSave();
+    return invite;
+  }
+
+  public revokeInvite(code: string, actorId: string, now = Date.now()): InviteRecord | null {
+    const invite = this.findInvite(code);
+    if (!invite || invite.revokedAt) return null;
+    invite.revokedAt = now;
+    invite.revokedBy = actorId;
+    this.scheduleSave();
+    return invite;
+  }
+
+  /** Поиск пользователя по логину (регистр не важен). */
+  public getUserByLogin(login: string): UserAccount | null {
+    const clean = login.trim().toLowerCase();
+    if (!clean) return null;
+    return this.data.users.find((u) => (u.login ?? '').toLowerCase() === clean) ?? null;
+  }
+
+  /** Создание учётной записи с паролем (регистрация по инвайту). */
+  public createUserWithCredentials(input: {
+    login: string;
+    passwordHash: string;
+    displayName: string;
+    contact: string;
+    inviteCode: string;
+    now?: number;
+  }): UserAccount {
+    const now = input.now ?? Date.now();
+    const user: UserAccount = {
+      id: `usr-${uuidv4().slice(0, 8)}`,
+      displayName: input.displayName.trim() || 'Участник',
+      contact: input.contact.trim().toLowerCase(),
+      role: 'USER',
+      status: 'ACTIVE',
+      blockReason: null,
+      consent152FzAt: now,
+      eduModeAcceptedAt: now,
+      createdAt: now,
+      login: input.login.trim().toLowerCase(),
+      passwordHash: input.passwordHash,
+      deletedAt: null,
+      inviteCode: input.inviteCode,
+    };
+    this.data.users.push(user);
+    this.data.sessions[user.id] = [
+      {
+        id: `sess-${uuidv4().slice(0, 8)}`,
+        deviceName: 'Android PWA · Текущее устройство',
+        ip: '127.0.0.1',
+        createdAt: now,
+        lastSeenAt: now,
+        current: true,
+      },
+    ];
+    this.scheduleSave();
+    return user;
+  }
+
+  /**
+   * Удаление аккаунта пользователем (152-ФЗ, право на удаление).
+   *
+   * Ledger append-only не трогаем: удалять записи нельзя (иначе ломается
+   * аудит и сверка), поэтому персональные данные анонимизируются, а вход
+   * закрывается. История прогнозов остаётся обезличенной.
+   */
+  public deleteAccount(userId: string, now = Date.now()): boolean {
+    const user = this.getUser(userId);
+    if (!user || user.deletedAt) return false;
+    user.displayName = 'Удалённый участник';
+    user.contact = `deleted-${user.id}@local`;
+    user.login = null;
+    user.passwordHash = undefined;
+    user.deletedAt = now;
+    user.status = 'BLOCKED';
+    user.blockReason = 'Аккаунт удалён по запросу пользователя';
+    this.data.sessions[user.id] = [];
+    this.scheduleSave();
+    return true;
   }
 
   public registerOrLogin(displayName: string, contact: string): UserAccount {

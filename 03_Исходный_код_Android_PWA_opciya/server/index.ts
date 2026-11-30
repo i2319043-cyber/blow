@@ -28,6 +28,8 @@ import { rateLimit, rateLimitStats } from './rateLimit.js';
 import { formatIssues, hasErrors, readConfig, validateConfig } from './config.js';
 import { accessLog } from './accessLog.js';
 import { readDemoManagerCode, readManagerCredentials, verifyManagerLogin } from './managerAuth.js';
+import { hashPassword, verifyPassword } from './totp.js';
+import { MAX_INVITES_PER_REQUEST, checkInvite, describeInviteReject, normalizeInviteCode } from './invites.js';
 import { sanitizeImage, securityHeaders } from './images.js';
 import {
   authSessionSchema,
@@ -35,8 +37,13 @@ import {
   chatReadSchema,
   corridorQuoteSchema,
   createForecastSchema,
+  clientErrorSchema,
+  deleteAccountSchema,
+  invitesSchema,
+  loginSchema,
   managerChatReplySchema,
   managerSessionSchema,
+  registerSchema,
   refreshTokenSchema,
   managerStatusSchema,
   resetBalanceSchema,
@@ -89,6 +96,44 @@ app.use(
 );
 app.use(express.json({ limit: '8mb' }));
 
+/**
+ * В проде пользовательские маршруты без валидного токена не обслуживаются:
+ * иначе запрос «без личности» молча уходил бы в демо-аккаунт (resolveUserId
+ * умеет такой откат для стенда). Руководитель проходит отдельной проверкой.
+ */
+const USER_SCOPED_PREFIXES = ['/api/v1/account', '/api/v1/forecasts', '/api/v1/chat', '/api/v1/quotes', '/api/v1/signals'];
+app.use((req, res, next) => {
+  if (!CONFIG.production) {
+    next();
+    return;
+  }
+  const scoped = USER_SCOPED_PREFIXES.some((prefix) => req.path.startsWith(prefix));
+  if (!scoped) {
+    next();
+    return;
+  }
+  const verified = verifySessionToken(tokenFromRequest(req));
+  if (!verified.ok) {
+    res.status(401).json({ error: 'AUTH_REQUIRED', message: 'Нужен вход: сессия не найдена или истекла.' });
+    return;
+  }
+  if (verified.payload.role !== 'MANAGER') {
+    const user = store.getUser(verified.payload.sub);
+    if (!user || user.deletedAt) {
+      res.status(403).json({ error: 'ACCOUNT_DELETED', message: 'Учётная запись удалена.' });
+      return;
+    }
+    if (user.status === 'BLOCKED') {
+      res.status(403).json({
+        error: 'ACCOUNT_BLOCKED',
+        message: user.blockReason || 'Учётная запись заблокирована руководителем.',
+      });
+      return;
+    }
+  }
+  next();
+});
+
 // Лимиты частоты запросов: вход защищаем от подбора, действия — от флуда.
 // Ключ лимитера — IP, а за операторским NAT (CGNAT) один IP делят сотни
 // пользователей. Поэтому пороги переопределяются через env: на проде с 1000
@@ -124,6 +169,16 @@ const limitChat = rateLimit({
   limit: envLimit('RATE_LIMIT_CHAT_MAX', 40),
   windowMs: 60_000,
 });
+const limitLogin = rateLimit({
+  name: 'login',
+  limit: envLimit('RATE_LIMIT_LOGIN_MAX', 20),
+  windowMs: 5 * 60_000,
+});
+const limitErrors = rateLimit({
+  name: 'client-errors',
+  limit: envLimit('RATE_LIMIT_CLIENT_ERRORS_MAX', 30),
+  windowMs: 60_000,
+});
 const limitExport = rateLimit({
   name: 'export',
   limit: envLimit('RATE_LIMIT_EXPORT_MAX', 10),
@@ -145,6 +200,12 @@ function warnLegacyIdentity() {
     '[auth] запрос без сессионного токена — используется незащищённый x-user-id ' +
       '(ALLOW_LEGACY_IDENTITY=0 отключает этот режим)',
   );
+}
+
+/** Пользователь без служебных полей (хеш пароля никогда не уходит клиенту). */
+function sanitizeUser<T extends { passwordHash?: string | null }>(user: T): Omit<T, 'passwordHash'> {
+  const { passwordHash: _hidden, ...rest } = user;
+  return rest;
 }
 
 function resolveUserId(req: express.Request): string {
@@ -286,6 +347,30 @@ app.get('/api/v1/version', (_req, res) => {
 });
 
 /**
+ * Клиентская телеметрия (v3.17): ошибки JS с устройств.
+ *
+ * Без аутентификации по той же причине, что и health: ошибка может случиться
+ * до входа. Принимаем только текст ошибки и адрес экрана — без токенов,
+ * баланса и содержимого чата. Лимит — 30 отчётов в минуту с IP.
+ */
+app.post('/api/v1/client-errors', limitErrors, validateBody(clientErrorSchema), (req, res) => {
+  const body = req.body as { message: string; stack?: string; url?: string; ua?: string; ts?: number };
+  console.warn(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'warn',
+      msg: 'client-error',
+      message: body.message.slice(0, 500),
+      stack: body.stack?.slice(0, 1500),
+      url: body.url?.slice(0, 300),
+      ua: body.ua?.slice(0, 300),
+      clientTs: body.ts,
+    }),
+  );
+  res.status(202).json({ ok: true });
+});
+
+/**
  * Пара токенов для клиента: короткий access + одноразовый refresh.
  * Возвращаемая форма одинакова для входа, входа руководителя и обмена,
  * поэтому клиент разбирает ответ одним кодом.
@@ -321,6 +406,14 @@ app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (re
     consent152Fz?: boolean;
     acceptEduMode?: boolean;
   };
+  if (CONFIG.production && process.env.ALLOW_LEGACY_AUTH !== '1') {
+    res.status(410).json({
+      error: 'AUTH_DEPRECATED',
+      message:
+        'Вход по контакту отключён: зарегистрируйтесь по инвайту от руководителя или войдите по логину и паролю.',
+    });
+    return;
+  }
   if (!consent152Fz || !acceptEduMode) {
     res.status(400).json({
       error: 'CONSENT_REQUIRED',
@@ -336,7 +429,85 @@ app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (re
   const role: RefreshRole = user.role === 'MANAGER' ? 'MANAGER' : 'USER';
   const auth = issueAuthPair(user.id, role, role === 'MANAGER');
   res.json({
-    user,
+    user: sanitizeUser(user),
+    balance: store.getBalance(user.id),
+    lockedStake: store.getLockedStake(user.id),
+    ...auth,
+  });
+});
+
+/**
+ * Регистрация по инвайту (v3.17).
+ *
+ * Инвайт подтверждает, что человек «из списка» (его выдал руководитель),
+ * а логин и пароль пользователь выбирает сам. Код гасится в одном месте
+ * с проверкой пригодности — повторно тот же инвайт не сработает.
+ */
+app.post('/api/v1/auth/register', limitAuth, validateBody(registerSchema), (req, res) => {
+  const body = req.body as {
+    inviteCode: string;
+    login: string;
+    password: string;
+    displayName?: string;
+    contact?: string;
+  };
+  const code = normalizeInviteCode(body.inviteCode);
+  const invite = code ? store.findInvite(code) : null;
+  const check = checkInvite(invite);
+  if (!check.ok) {
+    res.status(403).json({
+      error: `INVITE_${check.reason ?? 'NOT_FOUND'}`,
+      message: describeInviteReject(check.reason),
+    });
+    return;
+  }
+
+  const login = body.login.trim().toLowerCase();
+  if (store.getUserByLogin(login)) {
+    res.status(409).json({ error: 'LOGIN_TAKEN', message: 'Этот логин уже занят — выберите другой.' });
+    return;
+  }
+
+  const user = store.createUserWithCredentials({
+    login,
+    passwordHash: hashPassword(body.password),
+    displayName: body.displayName || login,
+    contact: body.contact || `${login}@local`,
+    inviteCode: code,
+  });
+  store.consumeInvite(code, user.id);
+  const auth = issueAuthPair(user.id, 'USER', false);
+  res.status(201).json({
+    user: sanitizeUser(user),
+    balance: store.getBalance(user.id),
+    lockedStake: store.getLockedStake(user.id),
+    ...auth,
+  });
+});
+
+/** Вход по логину и паролю. Ответы не различают «нет такого» и «неверный пароль». */
+app.post('/api/v1/auth/login', limitLogin, validateBody(loginSchema), (req, res) => {
+  const { login, password } = req.body as { login: string; password: string };
+  const user = store.getUserByLogin(login);
+  if (user?.deletedAt) {
+    res.status(403).json({ error: 'ACCOUNT_DELETED', message: 'Учётная запись удалена.' });
+    return;
+  }
+  if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+    res.status(401).json({ error: 'INVALID_CREDENTIALS', message: 'Неверный логин или пароль.' });
+    return;
+  }
+  if (user.status === 'BLOCKED') {
+    res.status(403).json({
+      error: 'ACCOUNT_BLOCKED',
+      message: user.blockReason || 'Учётная запись заблокирована руководителем.',
+    });
+    return;
+  }
+  const role: RefreshRole = user.role === 'MANAGER' ? 'MANAGER' : 'USER';
+  const auth = issueAuthPair(user.id, role, role === 'MANAGER');
+  res.json({
+    user: sanitizeUser(user),
     balance: store.getBalance(user.id),
     lockedStake: store.getLockedStake(user.id),
     ...auth,
@@ -813,12 +984,80 @@ app.get('/api/v1/account/me', (req, res) => {
     return;
   }
   res.json({
-    user,
+    user: sanitizeUser(user),
     balance: store.getBalance(userId),
     lockedStake: store.getLockedStake(userId),
     ledgerCount: store.getLedger(userId).length,
     sessions: store.getSessions(userId),
     system: getSystemStatus(),
+  });
+});
+
+/**
+ * Полная выгрузка данных пользователя (152-ФЗ: право на доступ к своим данным).
+ * Отдаём JSON-файлом: прогнозы, ledger, сессии, чат.
+ */
+app.get('/api/v1/account/export.json', (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'NOT_FOUND' });
+    return;
+  }
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    app: 'Опция',
+    mode: 'educational_virtual_points',
+    user: sanitizeUser(user),
+    balance: store.getBalance(userId),
+    lockedStake: store.getLockedStake(userId),
+    ledger: store.getLedger(userId),
+    forecasts: [...store.getUserForecastHistory(userId), ...store.getOpenForecasts(userId)],
+    sessions: store.getSessions(userId),
+    chat: store.getChatMessages(userId),
+  };
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="opciya-${userId}.json"`);
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+/**
+ * Удаление аккаунта пользователем (152-ФЗ: право на удаление).
+ *
+ * Ledger append-only не чистим — иначе ломается сверка и аудит. Персональные
+ * данные заменяются обезличенными, вход закрывается, refresh-токены
+ * отзываются. Требуется пароль и слово-подтверждение.
+ */
+app.post('/api/v1/account/delete', limitAuth, validateBody(deleteAccountSchema), (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'NOT_FOUND' });
+    return;
+  }
+  if (user.deletedAt) {
+    res.status(409).json({ error: 'ALREADY_DELETED', message: 'Аккаунт уже удалён.' });
+    return;
+  }
+  if (!user.passwordHash) {
+    res.status(400).json({
+      error: 'PASSWORD_NOT_SET',
+      message: 'У этой учётной записи нет пароля (демо/legacy) — удаление недоступно, обратитесь к руководителю.',
+    });
+    return;
+  }
+  const { password } = req.body as { password: string };
+  if (!verifyPassword(password, user.passwordHash)) {
+    res.status(401).json({ error: 'INVALID_PASSWORD', message: 'Пароль неверный.' });
+    return;
+  }
+  store.deleteAccount(userId);
+  const { revoked, records } = revokeAllForUser(userId, store.getRefreshTokens());
+  store.saveRefreshTokens(records);
+  res.json({
+    deleted: true,
+    revokedSessions: revoked,
+    note: 'Персональные данные обезличены, вход закрыт. История прогнозов сохранена обезличенной.',
   });
 });
 
@@ -1003,7 +1242,7 @@ app.get('/api/v1/manager/users', requireManagerAuth, (_req, res) => {
     const history = store.getUserForecastHistory(u.id);
     const active = store.getOpenForecasts(u.id);
     return {
-      ...u,
+      ...sanitizeUser(u),
       balance: store.getBalance(u.id),
       lockedStake: store.getLockedStake(u.id),
       activeCount: active.length,
@@ -1095,6 +1334,33 @@ app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, validateB
  * Маршрут присутствует в ТЗ, но раньше отсутствовал в коде; открытие диалога
  * по-прежнему помечает прочитанным (POST /api/v1/chat/read от клиента).
  */
+/**
+ * Инвайт-коды (Приложение №2): руководитель выдаёт доступ учебной группе.
+ * Просмотр — кто, когда, сколько раз использован и кем.
+ */
+app.get('/api/v1/manager/invites', requireManagerAuth, (_req, res) => {
+  res.json({ invites: store.listInvites(), maxPerRequest: MAX_INVITES_PER_REQUEST });
+});
+
+app.post('/api/v1/manager/invites', requireManagerAuth, limitExport, validateBody(invitesSchema), (req, res) => {
+  const body = req.body as { count?: number; note?: string; days?: number };
+  const count = body.count ?? 1;
+  const created = store.createInvites({
+    count,
+    note: body.note ?? '',
+    days: body.days ?? 0,
+    createdBy: 'manager',
+  });
+  store.appendAudit(
+    'mgr-001',
+    'Руководитель проекта',
+    'INVITE_CREATED',
+    '',
+    `Выдано инвайтов: ${count}${body.note ? `, комментарий: ${body.note}` : ''}`,
+  );
+  res.status(201).json({ invites: created });
+});
+
 app.get('/api/v1/manager/chats', requireManagerAuth, (_req, res) => {
   const threads = store.getChatThreads();
   res.json({
@@ -1249,7 +1515,15 @@ wss.on('connection', (ws, req) => {
   let role: 'USER' | 'MANAGER';
 
   if (verified.ok) {
-    userId = store.getUser(verified.payload.sub) ? verified.payload.sub : store.getDefaultUser().id;
+    if (verified.ok && store.getUser(verified.payload.sub)) {
+      userId = verified.payload.sub;
+    } else if (CONFIG.production && process.env.ALLOW_LEGACY_AUTH !== '1') {
+      // В проде анонимный сокет не должен «становиться» демо-аккаунтом.
+      ws.close(4401, 'AUTH_REQUIRED');
+      return;
+    } else {
+      userId = store.getDefaultUser().id;
+    }
     role = verified.payload.role === 'MANAGER' && verified.payload.mfa ? 'MANAGER' : 'USER';
   } else if (LEGACY_IDENTITY_ALLOWED) {
     userId = url.searchParams.get('userId') || store.getDefaultUser().id;

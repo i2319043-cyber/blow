@@ -104,6 +104,40 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
   onUserUpdated,
   onNotify,
 }) => {
+  // Данные и аккаунт (152-ФЗ): выгрузка и удаление
+  const [exporting, setExporting] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteWord, setDeleteWord] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      await api.exportAccountData();
+      onNotify('Файл с вашими данными скачан', 'ok');
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      await api.deleteAccount({ password: deletePassword, confirm: deleteWord.trim() });
+      onNotify('Аккаунт удалён. Персональные данные обезличены.', 'ok');
+      setDeleteOpen(false);
+      // Выходим из приложения: текущая сессия больше не действительна
+      setTimeout(() => window.location.reload(), 1200);
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [mgrOverview, setMgrOverview] = useState<Record<string, unknown> | null>(null);
@@ -663,6 +697,99 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
           прогнозов и переписку в чате.
         </p>
       </section>
+
+      {/* Данные и аккаунт (152-ФЗ) */}
+      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+          <User className="w-4 h-4 text-blue-400" />
+          Данные и аккаунт
+        </div>
+        <div className="text-[11px] text-slate-400">
+          Логин: <span className="font-mono text-slate-200">{user?.login || '—'}</span>
+          {!user?.login && ' · учётная запись без пароля (демо)'}
+        </div>
+        <p className="text-[10.5px] text-slate-500 leading-relaxed">
+          Мы храним логин, контакт (если указан), историю прогнозов, ledger операций и переписку в
+          чате. Эти данные нужны для расчёта баллов и сверки руководителем. Вы можете скачать их
+          или удалить аккаунт — персональные данные обезличиваются, история прогнозов остаётся
+          обезличенной (append-only ledger не переписывается).
+        </p>
+        <button
+          type="button"
+          onClick={() => void handleExport()}
+          disabled={exporting}
+          className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#0B1120] hover:bg-[#1B2640] border border-slate-700 text-[11px] font-bold text-slate-300 cursor-pointer disabled:opacity-60"
+        >
+          <Download className="w-3.5 h-3.5" />
+          {exporting ? 'Готовим файл…' : 'Скачать мои данные (JSON)'}
+        </button>
+        {user?.login ? (
+          <button
+            type="button"
+            onClick={() => setDeleteOpen(true)}
+            className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/50 border border-rose-800/60 text-[11px] font-bold text-rose-300 cursor-pointer"
+          >
+            <Ban className="w-3.5 h-3.5" />
+            Удалить аккаунт
+          </button>
+        ) : (
+          <p className="text-[10.5px] text-slate-500">
+            Удаление доступно для учётных записей с паролем.
+          </p>
+        )}
+      </section>
+
+      {/* Подтверждение удаления аккаунта */}
+      {deleteOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setDeleteOpen(false)}
+        >
+          <div
+            className="w-full max-w-[360px] bg-[#0F172A] border border-rose-800/60 rounded-2xl p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-bold text-white">Удалить аккаунт?</h3>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Вход будет закрыт, имя и контакт обезличены, все сессии отозваны. История прогнозов
+              останется в обезличенном виде — её нельзя удалить, потому что ledger только
+              дополняется. Действие необратимо.
+            </p>
+            <input
+              type="password"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              placeholder="Пароль"
+              autoComplete="current-password"
+              className="w-full px-3 py-2 rounded-xl bg-[#131C31] border border-slate-700 text-sm text-white focus:outline-none focus:border-rose-500"
+            />
+            <input
+              type="text"
+              value={deleteWord}
+              onChange={(e) => setDeleteWord(e.target.value.toUpperCase())}
+              placeholder="Введите УДАЛИТЬ"
+              className="w-full px-3 py-2 rounded-xl bg-[#131C31] border border-slate-700 text-sm text-white focus:outline-none focus:border-rose-500"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteOpen(false)}
+                className="flex-1 py-2 rounded-xl bg-[#131C31] border border-slate-700 text-xs font-bold text-slate-300 cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDelete()}
+                disabled={deleting || deleteWord.trim() !== 'УДАЛИТЬ' || !deletePassword}
+                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-slate-700 disabled:text-slate-400 text-xs font-bold text-white cursor-pointer"
+              >
+                {deleting ? 'Удаляем…' : 'Удалить навсегда'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Reset Balance Confirmation Modal */}
       {confirmReset && (

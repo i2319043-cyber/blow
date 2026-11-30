@@ -39,6 +39,53 @@ export const managerSessionSchema = z.union([
   }),
 ]);
 
+/**
+ * Регистрация по инвайту (v3.17): код + свой логин и пароль.
+ * Согласие 152-ФЗ и понимание учебного режима — обязательные `true`.
+ */
+export const registerSchema = z.object({
+  inviteCode: z.string().trim().min(4).max(32),
+  login: z
+    .string()
+    .trim()
+    .min(3, 'Логин от 3 символов')
+    .max(32)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Логин: латиница, цифры, точка, дефис, подчёркивание'),
+  password: z.string().min(10, 'Пароль от 10 символов').max(200),
+  displayName: z.string().trim().max(80).optional(),
+  contact: z.string().trim().max(120).optional(),
+  consent152Fz: z.literal(true),
+  acceptEduMode: z.literal(true),
+});
+
+/** Вход по логину и паролю. */
+export const loginSchema = z.object({
+  login: z.string().trim().min(3).max(32),
+  password: z.string().min(1).max(200),
+});
+
+/** Удаление аккаунта: пароль + явное подтверждение словом. */
+export const deleteAccountSchema = z.object({
+  password: z.string().min(1).max(200),
+  confirm: z.literal('УДАЛИТЬ', { message: 'Подтверждение: введите слово УДАЛИТЬ' }),
+});
+
+/** Выдача инвайтов руководителем. */
+export const invitesSchema = z.object({
+  count: z.number().int().min(1).max(50).optional(),
+  note: z.string().trim().max(120).optional(),
+  days: z.number().int().min(0).max(365).optional(),
+});
+
+/** Клиентская телеметрия: только текст ошибки, без персональных данных. */
+export const clientErrorSchema = z.object({
+  message: z.string().trim().min(1).max(500),
+  stack: z.string().max(4000).optional(),
+  url: z.string().max(300).optional(),
+  ua: z.string().max(300).optional(),
+  ts: z.number().optional(),
+});
+
 /** Обмен refresh-токена (Этап 4): opaque base64url, 43 символа. */
 export const refreshTokenSchema = z.object({
   refreshToken: z.string().trim().min(20).max(200),

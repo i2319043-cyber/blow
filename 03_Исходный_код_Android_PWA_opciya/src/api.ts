@@ -297,6 +297,81 @@ export const api = {
       return res;
     })(),
 
+  /**
+   * Регистрация по инвайту (v3.17). Возвращает ту же форму, что и вход:
+   * пользователь + пара access/refresh.
+   */
+  register: (body: {
+    inviteCode: string;
+    login: string;
+    password: string;
+    displayName?: string;
+    contact?: string;
+    consent152Fz: boolean;
+    acceptEduMode: boolean;
+  }) =>
+    (async () => {
+      const res = await apiFetch<{
+        user: UserAccount;
+        balance: number;
+        lockedStake: number;
+      } & AuthPair>('/api/v1/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      if (res.sessionToken) {
+        setStoredUserId(res.user.id);
+        applyAuthPair(res);
+      }
+      return res;
+    })(),
+
+  /** Вход по логину и паролю. */
+  login: (body: { login: string; password: string }) =>
+    (async () => {
+      const res = await apiFetch<{
+        user: UserAccount;
+        balance: number;
+        lockedStake: number;
+      } & AuthPair>('/api/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      if (res.sessionToken) {
+        setStoredUserId(res.user.id);
+        applyAuthPair(res);
+      }
+      return res;
+    })(),
+
+  /** Скачивание всех своих данных JSON-файлом (152-ФЗ). */
+  exportAccountData: async () => {
+    const token = getSessionToken();
+    const res = await fetch('/api/v1/account/export.json', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(data.message || 'Не удалось выгрузить данные');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `opciya-${currentUserId}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  /** Удаление аккаунта (152-ФЗ): пароль + слово-подтверждение. */
+  deleteAccount: (body: { password: string; confirm: string }) =>
+    apiFetch<{ deleted: boolean; note: string }>('/api/v1/account/delete', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   getInstruments: () =>
     apiFetch<{ instruments: InstrumentWithTick[]; system: SystemStatus }>('/api/v1/instruments'),
 
