@@ -115,6 +115,49 @@ cd android && ./gradlew assembleRelease
 
 APK: `android/app/build/outputs/apk/release/app-release.apk`.
 
+## Если ПК нет — только смартфон
+
+Keystore можно создать прямо на телефоне: JDK есть в Termux, а GitHub CLI избавляет от
+переписывания 5-килобайтной base64-строки руками.
+
+> Репозиторий **публичный**, поэтому генерация ключа в CI не подходит: Summary прогона и лог
+> увидел бы кто угодно (workflow `make-keystore.yml` для этого и отказывается работать в
+> публичном репозитории). Ключ должен родиться на устройстве, которое вы контролируете.
+
+1. Установите **Termux** из F-Droid (версия из Google Play устарела) и откройте его.
+2. Поставьте JDK и GitHub CLI:
+   ```bash
+   pkg update -y && pkg install -y openjdk-17 gh
+   ```
+3. Создайте ключ (пароль вводится скрыто и дважды используется):
+   ```bash
+   cd ~
+   read -s -p "Пароль keystore: " PW; echo
+   keytool -genkeypair -v -keystore opciya-release.keystore -alias opciya \
+     -keyalg RSA -keysize 4096 -validity 10000 -storetype PKCS12 \
+     -storepass "$PW" -keypass "$PW" \
+     -dname "CN=Opciya, O=Opciya Training, C=RU"
+   ```
+4. Войдите в GitHub один раз (покажет код — введите его на github.com/device в браузере телефона):
+   ```bash
+   gh auth login
+   ```
+5. Положите ключ и пароли в секреты репозитория — без копипаста:
+   ```bash
+   base64 -w0 opciya-release.keystore > keystore.b64
+   gh secret set ANDROID_KEYSTORE_BASE64 --repo <владелец>/<репозиторий> < keystore.b64
+   printf '%s' "$PW" | gh secret set ANDROID_KEYSTORE_PASSWORD --repo <владелец>/<репозиторий>
+   printf '%s' opciya | gh secret set ANDROID_KEY_ALIAS --repo <владелец>/<репозиторий>
+   printf '%s' "$PW" | gh secret set ANDROID_KEY_PASSWORD --repo <владелец>/<репозиторий>
+   rm keystore.b64
+   ```
+6. Запустите сборку: в браузере телефона **Actions → Build Android APK → Run workflow**, затем
+   скачайте артефакт `opciya-release-apk`.
+
+**Резервная копия:** файл `opciya-release.keystore` (в Termux `~/`) и пароль. Скопируйте файл в
+личное облако (только в приватную папку) и запишите пароль в менеджер паролей — без них обновлять
+опубликованное приложение будет невозможно.
+
 ## Установка как PWA (без Play Market)
 
 1. Открыть приложение в Chrome на Android по HTTPS.
@@ -134,6 +177,8 @@ APK: `android/app/build/outputs/apk/release/app-release.apk`.
 - HTTPS обязателен для установки PWA и для service worker (на localhost — исключение).
 - Вопрос хостинга отложен: в `capacitor.config.ts` поле `server.url` закомментировано.
 - Release-сборка без keystore не подписывается: CI пропускает её, пока не заданы четыре секрета.
+- Workflow `make-keystore.yml` (генерация ключа в CI) работает только в **приватном** репозитории:
+  в публичном ключ попал бы в открытый Summary, поэтому шаг прерывается с ошибкой.
 - Play Market не используется: APK раздаётся файлом / через GitHub Releases (draft на теге).
 - Папка `android/` не хранится в git: её содержимое генерируется `cap add android` и должно
   пересобираться после смены плагинов.

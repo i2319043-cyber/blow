@@ -1148,3 +1148,24 @@ release-keystore, растущий `versionCode` и проверка подпи�
 
 Локально Gradle не запускался (в песочнице нет Android SDK/JDK): проверены только патч-скрипт
 на реальном шаблоне и YAML. Сборка release APK будет проверена в CI после добавления секретов.
+
+### 26.4 Если ПК нет (только смартфон)
+
+Выяснилось, что репозиторий **публичный** (`gh api repos/... --jq .private` → `false`).
+Поэтому генерация ключа в CI исключена: Summary и лог прогона видны всем, а приватный ключ
+публиковать нельзя. Добавлен `.github/workflows/make-keystore.yml` (ручной запуск), который
+**отказывается работать в публичном репозитории** — он остаётся полезным, если репозиторий
+когда-нибудь станет приватным.
+
+Рабочий путь без ПК — Termux + GitHub CLI (инструкция в `ANDROID_APK.md` → «Если ПК нет»):
+
+```bash
+pkg install -y openjdk-17 gh
+keytool -genkeypair -v -keystore opciya-release.keystore -alias opciya \
+  -keyalg RSA -keysize 4096 -validity 10000 -storetype PKCS12 \
+  -storepass "$PW" -keypass "$PW" -dname "CN=Opciya, O=Opciya Training, C=RU"
+base64 -w0 opciya-release.keystore > keystore.b64
+gh secret set ANDROID_KEYSTORE_BASE64 < keystore.b64   # 4 секрета, см. доку
+```
+
+`gh secret set` принимает значение из stdin — не нужно вставлять base64 руками с телефона.
