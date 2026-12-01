@@ -30,6 +30,10 @@ interface TopBarProps {
   balance: number;
   lockedStake: number;
   wsConnected: boolean;
+  /** Сторожевой таймер клиента: поток котировок молчит дольше порога */
+  feedSilent?: boolean;
+  /** Устройство без сети (navigator.onLine === false) */
+  deviceOffline?: boolean;
   system: SystemStatus | null;
   user: UserAccount | null;
   onSwitchFeedMode: () => void;
@@ -50,6 +54,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   balance,
   lockedStake,
   wsConnected,
+  feedSilent = false,
+  deviceOffline = false,
   system,
   user,
   onSwitchFeedMode,
@@ -109,7 +115,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => onChangeAppMode('EDUCATIONAL')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+            className={`flex items-center gap-1 min-h-7 px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
               !isRealStub
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
@@ -121,7 +127,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => onChangeAppMode('REAL_STUB')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+            className={`flex items-center gap-1 min-h-7 px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
               isRealStub
                 ? 'bg-slate-700 text-slate-100 border border-slate-500'
                 : 'text-slate-400 hover:text-slate-200'
@@ -252,7 +258,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={inst.symbol}
                 type="button"
                 onClick={() => onSelectSymbol(inst.symbol)}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10.5px] shrink-0 transition cursor-pointer ${
+                className={`flex min-h-7 items-center gap-1.5 px-2 py-1 rounded-lg border text-[10.5px] shrink-0 transition cursor-pointer ${
                   active
                     ? 'bg-blue-600/20 border-blue-500/70 text-white'
                     : 'bg-[#131C31]/85 border-slate-800 text-slate-300 hover:border-slate-600'
@@ -294,6 +300,23 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="flex items-center gap-2 px-3 py-1.5 bg-rose-950/90 border-t border-rose-800/70 text-[11px] text-rose-200">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
           <span>Нет соединения с сервером. Восстанавливаем связь… Новые прогнозы отключены.</span>
+        </div>
+      )}
+      {/* Соединение «есть», но данные не идут: Wi-Fi без интернета, залипший
+          прокси, спящий сервер. Раньше в этом состоянии экран выглядел живым. */}
+      {!isRealStub && wsConnected && !feedSilent && deviceOffline && (
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-rose-950/90 border-t border-rose-800/70 text-[11px] text-rose-200">
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>Устройство без сети. Котировки не поступают, новые прогнозы отключены.</span>
+        </div>
+      )}
+      {!isRealStub && wsConnected && feedSilent && (
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-950/90 border-t border-amber-700/70 text-[11px] text-amber-200">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>
+            Котировки не поступают {deviceOffline ? '(нет сети) ' : ''}— последняя цена могла
+            устареть. Новые прогнозы отключены до восстановления потока.
+          </span>
         </div>
       )}
       {!isRealStub && wsConnected && isBlocked && (

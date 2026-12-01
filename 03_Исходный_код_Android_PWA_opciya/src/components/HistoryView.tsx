@@ -352,7 +352,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 key={d.id}
                 type="button"
                 onClick={() => setDirFilter(d.id)}
-                className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
+                className={`flex min-h-7 items-center px-2 py-1 rounded-lg text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
                   dirFilter === d.id
                     ? 'bg-indigo-600/40 text-indigo-200 border border-indigo-500/60'
                     : 'bg-[#131C31] text-slate-400 border border-slate-800'
@@ -369,7 +369,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 key={sym}
                 type="button"
                 onClick={() => setSymbolFilter(sym)}
-                className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
+                className={`flex min-h-7 items-center px-2 py-1 rounded-lg text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
                   symbolFilter === sym
                     ? 'bg-slate-700 text-white'
                     : 'bg-[#131C31] text-slate-400 border border-slate-800'

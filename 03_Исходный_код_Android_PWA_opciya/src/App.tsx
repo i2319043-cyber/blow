@@ -29,6 +29,7 @@ import { BottomNav, NavTab } from './components/BottomNav';
 import { AppMode, MenuDrawer, MenuLayout } from './components/MenuDrawer';
 import { noteServerTime } from './utils/serverTime';
 import { TickSampler, TickSamples } from './utils/sparkline';
+import { feedState } from './utils/feedWatchdog';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PriceChart, PriceLevel } from './components/PriceChart';
 import { ForecastPanel } from './components/ForecastPanel';
@@ -188,6 +189,23 @@ export const App: React.FC = () => {
 
   const [instruments, setInstruments] = useState<InstrumentWithTick[]>([]);
   const [ticksMap, setTicksMap] = useState<Record<string, MarketTick>>({});
+  /**
+   * Сторожевой таймер потока (v3.33).
+   *
+   * Системные флаги `forceStale` приходят с сервера — но если сеть пропала
+   * молча (Wi-Fi без интернета, залипший прокси), сообщение об этом прийти не
+   * может. Тогда приложение показывало «живой» график, активную кнопку
+   * прогноза и цену минутной давности. Аудит поймал это офлайном: 14 секунд
+   * без сети — и ни одной подсказки на экране.
+   *
+   * Поэтому клиент считает поток сам: нет новых котировок дольше
+   * FEED_SILENCE_MS или `navigator.onLine === false` — считаем поток мёртвым.
+   */
+  const lastFeedAtRef = useRef<number>(Date.now());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [deviceOffline, setDeviceOffline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  );
   // История живых тиков для спарклайнов (v3.32). Копим в ref на каждом тике —
   // это дёшево, — а в состояние отдаём раз в 2 с: график в списке не должен
   // перерисовываться десять раз в секунду.
@@ -502,16 +520,48 @@ export const App: React.FC = () => {
   );
   const activeTick = activeInstrument?.tick || null;
 
+  // Тик пришёл — поток живой. Метка в ref: на каждом тике не нужен рендер.
+  useEffect(() => {
+    if (Object.keys(ticksMap).length === 0) return;
+    lastFeedAtRef.current = Date.now();
+  }, [ticksMap]);
+
+  // Раз в секунду пересчитываем «возраст» последней котировки и слушаем сеть.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const onOnline = () => setDeviceOffline(false);
+    const onOffline = () => setDeviceOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Одно место правды: баннеры и блокировка кнопки читают одно состояние.
+  const feed = useMemo(
+    () =>
+      feedState({
+        deviceOnline: !deviceOffline,
+        wsConnected,
+        lastTickAt: lastFeedAtRef.current,
+        now: nowMs,
+      }),
+    [deviceOffline, wsConnected, nowMs],
+  );
+
   const forecastDisabledReason = useMemo(() => {
     if (appMode === 'REAL_STUB') return 'Реальный режим — заглушка';
-    if (!wsConnected) return 'Нет соединения с сервером';
+    if (feed.reason) return feed.reason;
     if (user?.status === 'BLOCKED') return 'Аккаунт заблокирован';
     if (system?.forceClosed || activeTick?.status === 'CLOSED') return 'Рынок закрыт';
     if (system?.forceStale || activeTick?.status === 'STALE') return 'Котировки задерживаются';
     return null;
   }, [
     appMode,
-    wsConnected,
+    feed.reason,
     user?.status,
     system?.forceClosed,
     system?.forceStale,
@@ -960,6 +1010,8 @@ export const App: React.FC = () => {
           balance={balance}
           lockedStake={lockedStake}
           wsConnected={wsConnected}
+          feedSilent={feed.silent}
+          deviceOffline={deviceOffline}
           system={system}
           user={user}
           onSwitchFeedMode={handleSwitchFeedMode}

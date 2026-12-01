@@ -134,8 +134,11 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[10px] text-slate-400 mb-1">Сумма прогноза (б.)</label>
+                  <label htmlFor="edu-stake" className="block text-[10px] text-slate-400 mb-1">
+                    Сумма прогноза (б.)
+                  </label>
                   <input
+                    id="edu-stake"
                     type="number"
                     min={10}
                     max={10000}
@@ -146,8 +149,11 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-slate-400 mb-1">Кол-во прогнозов</label>
+                  <label htmlFor="edu-count" className="block text-[10px] text-slate-400 mb-1">
+                    Кол-во прогнозов
+                  </label>
                   <input
+                    id="edu-count"
                     type="number"
                     min={10}
                     max={1000}

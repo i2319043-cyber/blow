@@ -136,11 +136,17 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
       <div className="bg-[#131C31] rounded-2xl p-2.5 border border-slate-800">
         <div className="flex items-center justify-between gap-2">
           <div className="flex-1 min-w-0">
-            <label className="block text-[10px] uppercase tracking-wider font-semibold text-slate-400 mb-0.5">
+            {/* Подпись связана с полем через htmlFor: до v3.33 она стояла рядом,
+                но для скринридера поле оставалось безымянным. */}
+            <label
+              htmlFor="stake-input"
+              className="block text-[10px] uppercase tracking-wider font-semibold text-slate-400 mb-0.5"
+            >
               Сумма прогноза (баллы)
             </label>
             <div className="flex items-center gap-1.5">
               <input
+                id="stake-input"
                 type="number"
                 inputMode="numeric"
                 min={10}

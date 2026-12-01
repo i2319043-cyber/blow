@@ -144,6 +144,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const bbLowRef = useRef<ISeriesApi<'Line'> | null>(null);
   const rsiRef = useRef<ISeriesApi<'Line'> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  /**
+   * Время последней точки, реально записанной в серию. `update()` в
+   * lightweight-charts бросает исключение, если время меньше последнего:
+   * тик, пришедший с опозданием (или с сервера с другой задержкой), не должен
+   * ронять график.
+   */
+  const lastSeriesTimeRef = useRef<number>(0);
   /** Зона коридора + маркер экспирации (custom primitive, не ломает зум) */
   const corridorBandRef = useRef<CorridorBandPrimitive | null>(null);
   /** Подпись инструмента на фоне графика — не мешает читать свечи */
@@ -574,14 +581,27 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     const from = incremental && prev ? Math.max(0, prev.candles.length - 1) : 0;
 
+    /**
+     * Основная серия: дописываем хвост, но с подстраховкой.
+     *
+     * `update()` в lightweight-charts бросает «Cannot update oldest data»,
+     * если время меньше последней точки серии. Такое случается, когда снимок
+     * приходит с той же или более ранней свечой (переподключение, повторная
+     * загрузка после смены таймфрейма). Тогда честнее переложить данные
+     * целиком: график важнее экономии на кадре.
+     */
     const applySeries = (series: ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null, mapFn: (c: Candle) => unknown) => {
       if (!series) return;
       if (!incremental) {
         (series as ISeriesApi<'Candlestick'>).setData(dedup.map(mapFn) as never);
-      } else {
+        return;
+      }
+      try {
         for (let i = from; i < dedup.length; i++) {
           (series as ISeriesApi<'Candlestick'>).update(mapFn(dedup[i]) as never);
         }
+      } catch {
+        (series as ISeriesApi<'Candlestick'>).setData(dedup.map(mapFn) as never);
       }
     };
 
@@ -598,13 +618,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         : (c) => ({ time: c.time as UTCTimestamp, value: c.close }),
     );
 
+    /**
+     * Индикаторы (EMA, BB, RSI) — только `setData`.
+     *
+     * Раньше хвост тоже дописывался по индексам, вычисленным по свечам, но у
+     * индикаторов массивы короче: EMA живёт с первой свечи, BB — с 20-й,
+     * RSI — с 15-й. Индексы съезжали, `update()` получал более раннее время и
+     * падал с «Cannot update oldest data» (поймано аудитом v3.33). Пересчёт
+     * нескольких сотен точек раз в 15 секунд дешевле любой такой ошибки.
+     */
     const applyLine = (series: ISeriesApi<'Line'> | null, data: { time: UTCTimestamp; value: number }[]) => {
       if (!series) return;
-      if (!incremental) {
-        series.setData(data);
-      } else {
-        for (let i = from; i < data.length; i++) series.update(data[i]);
-      }
+      series.setData(data);
     };
 
     if (showEma) {
@@ -625,13 +650,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
 
     if (showRsi && rsiRef.current) {
-      const rsiData = computeRSI(dedup, 14);
-      if (!incremental || rsiFreshRef.current) {
-        rsiRef.current.setData(rsiData);
-        rsiFreshRef.current = false;
-      } else {
-        for (let i = from; i < rsiData.length; i++) rsiRef.current.update(rsiData[i]);
-      }
+      // RSI — так же целиком: массив начинается с 15-й свечи, индексация по
+      // свечам здесь неверна.
+      rsiRef.current.setData(computeRSI(dedup, 14));
+      rsiFreshRef.current = false;
     }
 
     // Plot settled forecast markers on nearest candle
@@ -701,7 +723,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               : 3600;
     const t = Math.floor(latestTick.ts / 1000 / bucketSec) * bucketSec;
     const last = candles[candles.length - 1];
+    // Тик старше снимка или старше уже записанной точки — молча пропускаем.
     if (t < last.time) return;
+    if (lastSeriesTimeRef.current && t < lastSeriesTimeRef.current) return;
 
     const price = latestTick.mid;
     let bar = liveBarRef.current;
@@ -716,57 +740,35 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     bar.close = price;
     liveBarRef.current = bar;
 
-    if (seriesKindRef.current === 'candles') {
-      (main as ISeriesApi<'Candlestick'>).update({
-        time: bar.time as UTCTimestamp,
-        open: bar.open,
-        high: bar.high,
-        low: bar.low,
-        close: bar.close,
-      });
-    } else {
-      (main as ISeriesApi<'Line'>).update({ time: bar.time as UTCTimestamp, value: price });
+    try {
+      if (seriesKindRef.current === 'candles') {
+        (main as ISeriesApi<'Candlestick'>).update({
+          time: bar.time as UTCTimestamp,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+        });
+      } else {
+        (main as ISeriesApi<'Line'>).update({ time: bar.time as UTCTimestamp, value: price });
+      }
+      lastSeriesTimeRef.current = bar.time;
+    } catch {
+      // Даже если библиотека откажется принять точку, интерфейс не должен падать.
     }
   }, [latestTick, symbol, candles, timeframe, chartType]);
 
   // Новый REST-снимок свечей авторитетнее накопленного — переинициализируем «живую» свечу
   useEffect(() => {
     liveBarRef.current = null;
+    lastSeriesTimeRef.current = candles.length > 0 ? candles[candles.length - 1].time : 0;
   }, [candles, symbol, timeframe]);
 
-  // Live tick update on the rightmost bar
-  useEffect(() => {
-    const main = mainSeriesRef.current;
-    if (!main || !latestTick || latestTick.symbol !== symbol || candles.length === 0) return;
+  // Второго эффекта «Live tick update» здесь больше нет: он дублировал
+  // предыдущий и писал в серию время, не сверяясь с последней точкой. Именно
+  // он давал в консоли «Cannot update oldest data» (найдено аудитом v3.33):
+  // REST-снимок успевал уйти вперёд, а тик с той же секундой опаздывал.
 
-    const bucketSec =
-      timeframe === '15s'
-        ? 15
-        : timeframe === '1m'
-          ? 60
-          : timeframe === '5m'
-            ? 300
-            : timeframe === '15m'
-              ? 900
-              : 3600;
-    const t = (Math.floor(latestTick.ts / 1000 / bucketSec) * bucketSec) as UTCTimestamp;
-    const last = candles[candles.length - 1];
-    if (t < last.time) return;
-
-    const price = latestTick.mid;
-    if (chartType === 'candles') {
-      const sameBar = t === last.time;
-      (main as ISeriesApi<'Candlestick'>).update({
-        time: t,
-        open: sameBar ? last.open : price,
-        high: sameBar ? Math.max(last.high, price) : price,
-        low: sameBar ? Math.min(last.low, price) : price,
-        close: price,
-      });
-    } else {
-      (main as ISeriesApi<'Line'>).update({ time: t, value: price });
-    }
-  }, [latestTick, symbol, candles, timeframe, chartType]);
 
   // Draw Corridor [L, U] preview lines + Active forecast lines + User S/R Price Levels & Alerts
   useEffect(() => {
@@ -914,7 +916,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               key={tf.id}
               type="button"
               onClick={() => onChangeTimeframe(tf.id)}
-              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+              className={`flex min-h-7 items-center px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                 timeframe === tf.id
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-400 hover:text-slate-200 bg-[#131C31]'
@@ -929,7 +931,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={() => setChartType(chartType === 'candles' ? 'line' : 'candles')}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#131C31] text-slate-300 hover:text-white border border-slate-800 cursor-pointer"
+            className="flex min-h-7 items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#131C31] text-slate-300 hover:text-white border border-slate-800 cursor-pointer"
             title="Свечи / Линия"
           >
             {chartType === 'candles' ? (
@@ -942,7 +944,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={() => setShowEma((v) => !v)}
-            className={`px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+            className={`flex min-h-7 items-center px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
               showEma
                 ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
                 : 'bg-[#131C31] text-slate-400 border-slate-800'
@@ -954,7 +956,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={() => setShowBb((v) => !v)}
-            className={`px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+            className={`flex min-h-7 items-center px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
               showBb
                 ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
                 : 'bg-[#131C31] text-slate-400 border-slate-800'
@@ -966,7 +968,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={() => setShowRsi((v) => !v)}
-            className={`px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+            className={`flex min-h-7 items-center px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
               showRsi
                 ? 'bg-violet-500/20 text-violet-300 border-violet-500/45'
                 : 'bg-[#131C31] text-slate-400 border-slate-800'
@@ -978,7 +980,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={handleOpenLevelDrawer}
-            className={`flex items-center gap-0.5 px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+            className={`flex min-h-7 items-center gap-0.5 px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
               levelDrawerOpen || symLevels.length > 0
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/45'
                 : 'bg-[#131C31] text-slate-400 border-slate-800'
@@ -992,24 +994,27 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={() => zoomChart(1.35)}
-            className="p-1 rounded-lg bg-[#131C31] text-slate-300 border border-slate-800 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#131C31] text-slate-300 border border-slate-800 cursor-pointer"
             title="Отдалить (или свести 2 пальца)"
+            aria-label="Отдалить график"
           >
             <Minus className="w-3 h-3" />
           </button>
           <button
             type="button"
             onClick={() => zoomChart(0.72)}
-            className="p-1 rounded-lg bg-[#131C31] text-slate-300 border border-slate-800 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#131C31] text-slate-300 border border-slate-800 cursor-pointer"
             title="Приблизить (или развести 2 пальца)"
+            aria-label="Приблизить график"
           >
             <Plus className="w-3 h-3" />
           </button>
           <button
             type="button"
             onClick={resetZoom}
-            className="p-1 rounded-lg bg-[#131C31] text-slate-400 hover:text-white border border-slate-800 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#131C31] text-slate-400 hover:text-white border border-slate-800 cursor-pointer"
             title="Сбросить масштаб"
+            aria-label="Сбросить масштаб графика"
           >
             <RotateCcw className="w-3 h-3" />
           </button>
@@ -1027,7 +1032,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 value={levelInput}
                 onChange={(e) => setLevelInput(e.target.value)}
                 placeholder="Цена уровня"
-                className="w-28 bg-[#0B1120] border border-slate-700 focus:border-amber-500 rounded-lg px-2 py-1 text-xs font-mono text-white focus:outline-none tabular-nums"
+                aria-label="Цена уровня"
+                inputMode="decimal"
+                className="w-28 min-h-9 bg-[#0B1120] border border-slate-700 focus:border-amber-500 rounded-lg px-2 py-1 text-xs font-mono text-white focus:outline-none tabular-nums"
               />
               <button
                 type="button"
@@ -1063,22 +1070,26 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                         : 'bg-purple-500/15 border-purple-500/40 text-purple-200'
                   }`}
                 >
+                  {/* Цели нажатия: на телефоне крестик 10 px не попадался пальцем. */}
                   <button
                     type="button"
                     onClick={() => onToggleLevelAlert(lvl.id)}
-                    className="cursor-pointer"
+                    className="flex h-7 w-6 items-center justify-center cursor-pointer"
                     title="Вкл/выкл звуковой алерт"
+                    aria-label={lvl.alertEnabled ? 'Выключить оповещение уровня' : 'Включить оповещение уровня'}
+                    aria-pressed={lvl.alertEnabled}
                   >
-                    {lvl.alertEnabled ? <Bell className="w-2.5 h-2.5" /> : <BellOff className="w-2.5 h-2.5 opacity-60" />}
+                    {lvl.alertEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5 opacity-60" />}
                   </button>
                   <span>{lvl.price.toFixed(decimals)}</span>
                   <button
                     type="button"
                     onClick={() => onRemoveLevel(lvl.id)}
-                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                    className="flex h-7 w-6 items-center justify-center opacity-70 hover:opacity-100 cursor-pointer"
                     title="Удалить уровень"
+                    aria-label="Удалить уровень"
                   >
-                    <X className="w-2.5 h-2.5" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ))}

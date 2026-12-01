@@ -374,7 +374,7 @@ export const ManagerChats: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
               <button
                 type="button"
                 onClick={() => void loadThreads()}
-                className="flex items-center gap-1 text-[10.5px] text-slate-400 hover:text-slate-200"
+                className="flex min-h-7 items-center gap-1 text-[10.5px] text-slate-400 hover:text-slate-200"
               >
                 <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Обновить
               </button>

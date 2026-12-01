@@ -114,7 +114,7 @@ export const ManagerApp: React.FC = () => {
         <div className="relative z-[1] flex flex-col flex-1">
           <header className="px-4 py-3 flex items-center gap-2">
             <BrandLockup variant="manager" size={38} />
-            <a href="/" className="ml-auto flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200">
+            <a href="/" className="ml-auto flex min-h-7 items-center gap-1 px-1 py-1 text-[11px] text-slate-400 hover:text-slate-200">
               <ArrowLeft className="w-3.5 h-3.5" /> К приложению №1
             </a>
           </header>
@@ -202,7 +202,7 @@ export const ManagerApp: React.FC = () => {
                 setDemoMode((value) => !value);
                 setAuthError(null);
               }}
-              className="w-full text-[11px] text-slate-400 hover:text-slate-200 underline underline-offset-2"
+              className="min-h-8 w-full py-1.5 text-[11px] text-slate-400 hover:text-slate-200 underline underline-offset-2"
             >
               {demoMode ? 'Войти по логину и паролю' : 'Стенд: войти по демо-коду'}
             </button>

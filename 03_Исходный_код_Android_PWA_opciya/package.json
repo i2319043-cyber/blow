@@ -1,6 +1,6 @@
 {
   "name": "opciya-client-app",
-  "version": "3.32.0",
+  "version": "3.33.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -21,6 +21,7 @@
     "store:migrate": "tsx scripts/migrate-to-postgres.ts",
     "illustrations:preview": "tsx scripts/preview-illustrations.mts",
     "screenshots": "tsx scripts/screenshots.mts",
+    "audit": "tsx scripts/audit.mts",
     "icons": "node scripts/render-icons.mjs",
     "icons:check": "node scripts/render-icons.mjs --check"
   },

@@ -382,12 +382,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
           accept="image/jpeg,image/png,image/webp"
           onChange={handleFileChange}
           className="hidden"
+          aria-label="Прикрепить изображение к сообщению"
         />
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className="p-2.5 rounded-xl bg-[#131C31] hover:bg-[#1B2640] border border-slate-700 text-slate-300 cursor-pointer shrink-0"
           title="Прикрепить фото (JPG/PNG/WebP до 5 МБ)"
+          aria-label="Прикрепить фото"
         >
           <ImagePlus className="w-4 h-4" />
         </button>
@@ -404,6 +406,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           type="submit"
           disabled={sending || (!text.trim() && !pendingAttachment)}
           className="p-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition cursor-pointer shrink-0"
+          aria-label="Отправить сообщение"
         >
           <Send className="w-4 h-4" />
         </button>

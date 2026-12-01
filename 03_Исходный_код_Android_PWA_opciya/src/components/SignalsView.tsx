@@ -63,7 +63,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               key={sym}
               type="button"
               onClick={() => setSymbolFilter(sym)}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer shrink-0 ${
+              className={`flex min-h-7 items-center px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer shrink-0 ${
                 symbolFilter === sym
                   ? 'bg-blue-600 text-white'
                   : 'bg-[#131C31] text-slate-400 border border-slate-800'
@@ -85,7 +85,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               key={d.id}
               type="button"
               onClick={() => setDirFilter(d.id)}
-              className={`py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
+              className={`min-h-7 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
                 dirFilter === d.id
                   ? 'bg-slate-700 text-white border border-slate-500'
                   : 'bg-[#131C31] text-slate-400 border border-slate-800'
