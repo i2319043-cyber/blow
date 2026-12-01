@@ -31,6 +31,29 @@ curl -fsS https://ВАШ-ДОМЕН/api/v1/health
 
 Caddy сам получит сертификат. Данные — в томе `opciya-data` (внутри `/data`).
 
+### Web Push (v3.19): уведомления на телефон
+
+Push работает только по HTTPS и только в браузерной версии (PWA). Ключи создаются один раз:
+
+```bash
+cd 03_Исходный_код_Android_PWA_opciya
+npm run push:vapid          # выведет VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+$EDITOR deploy/.env         # вписать три строки, VAPID_SUBJECT — свой контакт
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+Проверка: `curl -fsS https://ВАШ-ДОМЕН/api/v1/push/config` → `enabled: true` и длинный
+`publicKey`. Дальше пользователь в Кабинете включает «Push на это устройство» и жмёт
+«Проверить уведомление».
+
+Ограничения, которые нужно знать заранее:
+
+- **APK (Capacitor)**: Push API в WebView нет — в приложении раздел честно сообщает об этом.
+  Уведомления приходят в браузерной версии (Chrome → «Установить приложение»).
+- **iPhone**: push работает только для PWA, добавленной на экран «Домой» (iOS 16.4+).
+- **Ключи в env обязательны**: без них push выключен, `/push/config` вернёт `enabled: false`,
+  а при старте в лог уйдёт предупреждение.
+
 ## Вариант B. Без Docker (systemd)
 
 ```bash
@@ -193,6 +216,7 @@ openssl x509 -req -in manager.csr -CA manager-ca.crt -CAkey manager-ca.key -CAcr
 ## Чек-лист перед запуском пилота
 
 - [ ] `SESSION_SECRET` — 32+ случайных байта, файл с правами 600
+- [ ] `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` — пара из `npm run push:vapid`, `VAPID_SUBJECT` — свой контакт
 - [ ] `MANAGER_DEMO_CODE` заменён, вход руководителя ограничен
 - [ ] `STORE_SAVE_DEBOUNCE_MS=2000` (для ~1000 пользователей)
 - [ ] `RATE_LIMIT_AUTH_MAX` поднят под CGNAT (60 и выше)

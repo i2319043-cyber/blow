@@ -2,6 +2,10 @@ import {
   Candle,
   ChatAttachment,
   ChatMessage,
+  PushConfigResponse,
+  PushDeliveryResult,
+  PushSubscriptionInfo,
+  PushTopic,
   CorridorQuote,
   Direction,
   FeedMode,
@@ -513,6 +517,38 @@ export const api = {
       },
     );
   },
+
+  // ---------- Web Push (v3.19) ----------
+
+  /** Публичный VAPID-ключ и признак «канал настроен на сервере». */
+  pushConfig: () => apiFetch<PushConfigResponse>('/api/v1/push/config'),
+
+  pushSubscriptions: () =>
+    apiFetch<{ enabled: boolean; subscriptions: PushSubscriptionInfo[] }>('/api/v1/push/subscriptions'),
+
+  pushSubscribe: (body: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    userAgent?: string;
+    topics?: Partial<Record<PushTopic, boolean>>;
+  }) =>
+    apiFetch<{ subscription: PushSubscriptionInfo | null }>('/api/v1/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  pushUnsubscribe: (endpoint: string) =>
+    apiFetch<{ removed: boolean }>('/api/v1/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
+
+  /** Тестовое уведомление на подключённые устройства этого пользователя. */
+  pushTest: () =>
+    apiFetch<{ delivery: PushDeliveryResult; devices: number }>('/api/v1/push/test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
 
   managerToggleBlock: async (userId: string, status: 'ACTIVE' | 'BLOCKED', reason: string) => {
     const token = await ensureManagerToken();

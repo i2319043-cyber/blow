@@ -24,6 +24,7 @@ import { corridorEngine } from './corridorEngine.js';
 import { isSettlementLate, resolveOutcome, settlementMaxDelayMs } from './settlement.js';
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
+import { PUSH_TOPICS, PushService, readPushConfig, type SubscriptionInput } from './push.js';
 import { rateLimit, rateLimitStats } from './rateLimit.js';
 import { formatIssues, hasErrors, readConfig, validateConfig } from './config.js';
 import { accessLog } from './accessLog.js';
@@ -46,6 +47,9 @@ import {
   registerSchema,
   refreshTokenSchema,
   managerStatusSchema,
+  pushSubscribeSchema,
+  pushTestSchema,
+  pushUnsubscribeSchema,
   resetBalanceSchema,
   systemModeSchema,
   validateBody,
@@ -75,6 +79,25 @@ const CONFIG = readConfig();
 /** true с момента SIGTERM/SIGINT: readiness сразу начинает отдавать 503. */
 let serverShuttingDown = false;
 const PRODUCTION_MODE = CONFIG.production;
+
+/**
+ * Web Push (v3.19). В проде ключи обязаны быть в env — иначе push выключен.
+ * На стенде генерируем временную пару, чтобы функцию можно было проверить
+ * с телефона; после рестарта такие подписки перестанут работать (в лог пишем).
+ */
+const PUSH_CONFIG = readPushConfig(process.env, { generateEphemeral: !CONFIG.production });
+const pushService = new PushService({ config: PUSH_CONFIG, store });
+
+if (!pushService.enabled) {
+  console.warn(`[push] выключен: ${PUSH_CONFIG.disabledReason}`);
+} else if (pushService.ephemeral) {
+  console.warn(
+    '[push] VAPID-ключи сгенерированы на старте (стенд) — подписки умрут при рестарте. ' +
+      'Для постоянной работы задайте VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY (npm run push:vapid).',
+  );
+} else {
+  console.log('[push] включён: VAPID-ключи из env');
+}
 
 const app = express();
 app.set('trust proxy', true);
@@ -184,6 +207,12 @@ const limitExport = rateLimit({
   limit: envLimit('RATE_LIMIT_EXPORT_MAX', 10),
   windowMs: 60_000,
 });
+/** Push: подписка/отписка/тест. Отдельное окно — тест не должен съедать лимит чата. */
+const limitPush = rateLimit({
+  name: 'push',
+  limit: envLimit('RATE_LIMIT_PUSH_MAX', 20),
+  windowMs: 60_000,
+});
 
 /**
  * Личность пользователя: приоритет у подписанного сессионного токена.
@@ -274,7 +303,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.18.0';
+const APP_VERSION = process.env.APP_VERSION || '3.19.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -298,6 +327,8 @@ app.get('/api/v1/health', (_req, res) => {
     rateLimit: rateLimitStats(),
     /** Как устроен вход руководителя: credentials (пароль+TOTP) | demo | disabled */
     managerAuth: CONFIG.managerAuth,
+    /** Web Push: включён ли канал уведомлений и откуда взяты VAPID-ключи. */
+    push: { enabled: pushService.enabled, ephemeral: pushService.ephemeral },
     node: process.version,
   });
 });
@@ -1015,6 +1046,7 @@ app.get('/api/v1/account/export.json', (req, res) => {
     forecasts: [...store.getUserForecastHistory(userId), ...store.getOpenForecasts(userId)],
     sessions: store.getSessions(userId),
     chat: store.getChatMessages(userId),
+    pushSubscriptions: pushService.list(userId),
   };
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="opciya-${userId}.json"`);
@@ -1237,6 +1269,80 @@ function requireManagerAuth(req: express.Request, res: express.Response, next: e
   });
 }
 
+/**
+ * Web Push (v3.19): уведомления на телефон при закрытом приложении.
+ *
+ * Клиент получает публичный VAPID-ключ, подписывается через PushManager и
+ * отдаёт endpoint+ключи сюда. Сервер хранит только эти данные — никаких
+ * токенов устройства и персональных сведений.
+ */
+app.get('/api/v1/push/config', (_req, res) => {
+  res.json({
+    enabled: pushService.enabled,
+    publicKey: pushService.enabled ? pushService.getPublicKey() : '',
+    ephemeral: pushService.ephemeral,
+    topics: PUSH_TOPICS,
+    reason: pushService.enabled ? undefined : PUSH_CONFIG.disabledReason,
+  });
+});
+
+app.get('/api/v1/push/subscriptions', (req, res) => {
+  const userId = resolveUserId(req);
+  // 152-ФЗ: отдаём только метаданные (когда подключено, какие темы включены),
+  // без endpoint и ключей — они не нужны интерфейсу.
+  res.json({ enabled: pushService.enabled, subscriptions: pushService.list(userId) });
+});
+
+app.post('/api/v1/push/subscribe', limitPush, validateBody(pushSubscribeSchema), (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'NOT_FOUND' });
+    return;
+  }
+  if (user.deletedAt || user.status === 'BLOCKED') {
+    res.status(403).json({ error: 'ACCOUNT_BLOCKED', message: 'Уведомления недоступны для заблокированного аккаунта.' });
+    return;
+  }
+  const result = pushService.subscribe(userId, req.body as SubscriptionInput);
+  if (!result.ok) {
+    const status = result.error === 'PUSH_DISABLED' ? 503 : 400;
+    res.status(status).json({ error: result.error });
+    return;
+  }
+  res.status(201).json({
+    subscription: pushService.list(userId).find((item) => item.id === result.record.id) ?? null,
+  });
+});
+
+app.post('/api/v1/push/unsubscribe', limitPush, validateBody(pushUnsubscribeSchema), (req, res) => {
+  const userId = resolveUserId(req);
+  const { endpoint } = req.body as { endpoint: string };
+  const removed = pushService.unsubscribe(userId, endpoint);
+  res.json({ removed });
+});
+
+/**
+ * Тестовое уведомление: единственный способ проверить доставку на телефоне,
+ * не дожидаясь реального события. Содержимое формирует сервер.
+ */
+app.post('/api/v1/push/test', limitPush, validateBody(pushTestSchema), async (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'NOT_FOUND' });
+    return;
+  }
+  const result = await pushService.sendToUser(userId, {
+    title: 'Опция · проверка связи',
+    body: 'Уведомления работают. Здесь появятся ответы руководителя и события аккаунта.',
+    url: '/?tab=cabinet',
+    tag: 'opciya-test',
+    kind: 'test',
+  });
+  res.json({ delivery: result, devices: pushService.list(userId).length });
+});
+
 app.get('/api/v1/manager/users', requireManagerAuth, (_req, res) => {
   const users = store.getUsers().map((u) => {
     const history = store.getUserForecastHistory(u.id);
@@ -1303,6 +1409,17 @@ app.patch('/api/v1/manager/users/:id/status', requireManagerAuth, validateBody(m
     return;
   }
   broadcastToUser(updated.id, { ch: 'account:status', user: updated });
+  if (status === 'BLOCKED') {
+    void pushService
+      .sendToUser(updated.id, {
+        title: 'Опция · доступ приостановлен',
+        body: `Причина: ${reason.trim().slice(0, 120)}`,
+        url: '/?tab=cabinet',
+        tag: 'opciya-security',
+        kind: 'security',
+      })
+      .catch((error) => console.warn('[push] security:', (error as Error).message));
+  }
   res.json({ user: updated });
 });
 
@@ -1326,6 +1443,17 @@ app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, validateB
   store.appendAudit('mgr-001', 'Руководитель проекта', 'CHAT_REPLY', targetUserId, 'Ответ в чате через Manager API');
   broadcastToUser(targetUserId, { ch: 'chat:thread', event: 'MESSAGE_NEW', message: msg });
   broadcastToUser(targetUserId, { ch: 'chat:thread', event: 'MESSAGES_READ', readerRole: 'MANAGER', threadUserId: targetUserId });
+  // Push — для случая, когда приложение закрыто и WS-соединения нет.
+  // Не ждём доставки: ответ руководителю не должен зависеть от push-сервиса.
+  void pushService
+    .sendToUser(targetUserId, {
+      title: 'Опция · руководитель ответил',
+      body: bodyText.trim().slice(0, 140),
+      url: '/?tab=chat',
+      tag: 'opciya-chat',
+      kind: 'chat',
+    })
+    .catch((error) => console.warn('[push] chat:', (error as Error).message));
   res.status(201).json({ message: msg });
 });
 

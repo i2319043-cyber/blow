@@ -240,6 +240,37 @@ export interface AdminAuditEntry {
   createdAt: number;
 }
 
+/**
+ * Web Push (v3.19). Темы разделены, чтобы «ответы руководителя» можно было
+ * оставить, а служебные уведомления — выключить.
+ */
+export type PushTopic = 'chat' | 'security' | 'system';
+
+/** Метаданные подписи без секретов: endpoint и ключи клиенту не возвращаются. */
+export interface PushSubscriptionInfo {
+  id: string;
+  createdAt: number;
+  lastSuccessAt: number;
+  failCount: number;
+  topics: Record<PushTopic, boolean>;
+  userAgent: string;
+}
+
+export interface PushConfigResponse {
+  enabled: boolean;
+  publicKey: string;
+  ephemeral: boolean;
+  topics: PushTopic[];
+  reason?: string;
+}
+
+export interface PushDeliveryResult {
+  sent: number;
+  failed: number;
+  removed: number;
+  skipped?: 'DISABLED' | 'NO_SUBSCRIPTIONS' | 'TOPIC_OFF';
+}
+
 export interface SystemStatus {
   /** Номер текущего запуска сервера (сквозная нумерация тиков) */
   bootSeq?: number;

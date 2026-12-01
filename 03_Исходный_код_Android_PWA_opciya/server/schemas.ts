@@ -77,6 +77,35 @@ export const invitesSchema = z.object({
   days: z.number().int().min(0).max(365).optional(),
 });
 
+/**
+ * Подписка Web Push (v3.19).
+ *
+ * Endpoint и ключи проверяются ещё и в PushService (https, известный хост,
+ * base64url) — zod отвечает за форму запроса, сервис за безопасность адреса.
+ */
+export const pushSubscribeSchema = z.object({
+  endpoint: z.string().trim().min(10).max(1000),
+  keys: z.object({
+    p256dh: z.string().trim().min(80).max(200),
+    auth: z.string().trim().min(16).max(64),
+  }),
+  userAgent: z.string().trim().max(200).optional(),
+  topics: z
+    .object({
+      chat: z.boolean().optional(),
+      security: z.boolean().optional(),
+      system: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export const pushUnsubscribeSchema = z.object({
+  endpoint: z.string().trim().min(10).max(1000),
+});
+
+/** Тестовое уведомление: тело пустое, всё содержимое формирует сервер. */
+export const pushTestSchema = z.object({}).strip();
+
 /** Клиентская телеметрия: только текст ошибки, без персональных данных. */
 export const clientErrorSchema = z.object({
   message: z.string().trim().min(1).max(500),

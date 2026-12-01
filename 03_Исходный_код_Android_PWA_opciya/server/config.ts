@@ -202,6 +202,30 @@ export function validateConfig(env: NodeJS.ProcessEnv = process.env): ConfigIssu
       message: 'DATA_DIR не задан — данные лягут рядом с кодом и потеряются при пересборке релиза.',
     });
   }
+  // Web Push (v3.19): ключи либо оба, либо ни одного. Один ключ без пары —
+  // гарантированно нерабочая конфигурация, её лучше поймать при старте.
+  const vapidPublic = (env.VAPID_PUBLIC_KEY || '').trim();
+  const vapidPrivate = (env.VAPID_PRIVATE_KEY || '').trim();
+  if (Boolean(vapidPublic) !== Boolean(vapidPrivate)) {
+    issues.push({
+      level: production ? 'error' : 'warn',
+      key: 'VAPID_PUBLIC_KEY',
+      message: 'Задан только один VAPID-ключ. Нужны оба: VAPID_PUBLIC_KEY и VAPID_PRIVATE_KEY (npm run push:vapid).',
+    });
+  } else if (!vapidPublic && production) {
+    issues.push({
+      level: 'warn',
+      key: 'VAPID_PUBLIC_KEY',
+      message: 'Web Push выключен: без VAPID-ключей уведомления на телефон не отправляются (npm run push:vapid).',
+    });
+  }
+  if (production && (env.VAPID_SUBJECT || '').trim() === '') {
+    issues.push({
+      level: 'warn',
+      key: 'VAPID_SUBJECT',
+      message: 'VAPID_SUBJECT не задан — подставлен mailto:admin@opciya.invalid. Укажите реальный mailto: или https:-адрес.',
+    });
+  }
   if (production && !env.SESSION_SECRET) {
     // уже добавлено выше, без дубля
   }

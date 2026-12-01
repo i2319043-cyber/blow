@@ -5,6 +5,7 @@ import {
   notificationsSupported,
   setNotificationsEnabled,
 } from '../utils/notifications';
+import { useWebPush } from '../pwa/useWebPush';
 import {
   User,
   RotateCcw,
@@ -26,6 +27,7 @@ import {
   Sun,
   Moon,
   GraduationCap,
+  BellRing,
 } from 'lucide-react';
 import { api } from '../api';
 import { FeedMode, SystemStatus, UserAccount, UserSession } from '../types';
@@ -110,6 +112,20 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteWord, setDeleteWord] = useState('');
   const [deleting, setDeleting] = useState(false);
+
+  // Web Push (v3.19): подписка на уведомления при закрытом приложении.
+  const push = useWebPush();
+  const [pushBusyLocal, setPushBusyLocal] = useState(false);
+
+  const handlePushTest = async () => {
+    setPushBusyLocal(true);
+    try {
+      const result = await push.sendTest();
+      onNotify(result, result.startsWith('Отправлено') ? 'ok' : 'err');
+    } finally {
+      setPushBusyLocal(false);
+    }
+  };
 
   const handleExport = async () => {
     setExporting(true);
@@ -696,6 +712,64 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
           Вы уведомлены, что руководитель проекта видит ваш профиль, баланс баллов, историю
           прогнозов и переписку в чате.
         </p>
+      </section>
+
+      {/* Уведомления на телефон (Web Push, v3.19) */}
+      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+          <BellRing className="w-4 h-4 text-indigo-400" />
+          Уведомления на телефон
+        </div>
+
+        {!push.supported ? (
+          <p className="text-[10.5px] text-slate-500 leading-relaxed">
+            Этот экран не поддерживает push: в APK (WebView) нужен канал FCM, которого нет в
+            учебной сборке. Откройте приложение в браузере телефона (Chrome) и установите как
+            PWA — тогда уведомления придут даже при закрытой вкладке.
+          </p>
+        ) : !push.serverEnabled ? (
+          <p className="text-[10.5px] text-amber-300/80 leading-relaxed">
+            Канал не настроен на сервере: администратору нужно задать VAPID-ключи
+            (<span className="font-mono">npm run push:vapid</span>).
+          </p>
+        ) : (
+          <>
+            <p className="text-[10.5px] text-slate-500 leading-relaxed">
+              Приходят ответы руководителя в чате и события аккаунта, даже если приложение
+              закрыто. Разрешение выдаётся один раз, отключить можно здесь же.
+            </p>
+            <button
+              type="button"
+              onClick={() => void (push.enabled ? push.disable() : push.enable())}
+              disabled={push.busy}
+              className="w-full flex items-center justify-between bg-[#0B1120] border border-slate-800 rounded-xl px-3 py-2 text-xs cursor-pointer disabled:opacity-60"
+            >
+              <span className="flex items-center gap-2 text-slate-200 font-semibold">
+                <Bell className="w-3.5 h-3.5 text-amber-300" />
+                Push на это устройство
+              </span>
+              <span className={`text-[11px] font-bold ${push.enabled ? 'text-emerald-400' : 'text-slate-500'}`}>
+                {push.busy ? '…' : push.enabled ? 'ВКЛ' : 'ВЫКЛ'}
+              </span>
+            </button>
+            {push.enabled && (
+              <button
+                type="button"
+                onClick={() => void handlePushTest()}
+                disabled={pushBusyLocal || push.busy}
+                className="w-full py-2 rounded-xl bg-[#0B1120] hover:bg-[#1B2640] border border-slate-700 text-[11px] font-bold text-slate-300 cursor-pointer disabled:opacity-60"
+              >
+                {pushBusyLocal ? 'Отправляем…' : 'Проверить уведомление'}
+              </button>
+            )}
+            <p className="text-[10px] text-slate-500">
+              Устройств подключено: {push.devices.length}
+              {push.ephemeral && ' · ключи временные (стенд), после рестарта сервера включите заново'}
+            </p>
+          </>
+        )}
+
+        {push.error && <p className="text-[10.5px] text-rose-300">{push.error}</p>}
       </section>
 
       {/* Данные и аккаунт (152-ФЗ) */}

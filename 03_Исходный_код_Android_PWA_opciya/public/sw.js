@@ -15,7 +15,7 @@
  * введённую ставку посреди ввода.
  */
 
-const SW_VERSION = 'opciya-pwa-v4';
+const SW_VERSION = 'opciya-pwa-v5';
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const RUNTIME_CACHE = `${SW_VERSION}-runtime`;
 
@@ -104,6 +104,79 @@ async function staleWhileRevalidate(request) {
     .catch(() => cached);
   return cached || network;
 }
+
+/**
+ * Web Push (v3.19).
+ *
+ * Показывать уведомление обязательно: если обработчик `push` не вызывает
+ * `showNotification`, Chrome/Android покажет своё служебное «сайт обновлён в
+ * фоне» и может отозвать разрешение.
+ */
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : '' };
+  }
+  const title = typeof data.title === 'string' && data.title ? data.title : 'Опция';
+  const body = typeof data.body === 'string' ? data.body : '';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: typeof data.tag === 'string' && data.tag ? data.tag : 'opciya',
+      data: { url: typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/' },
+      // Тихо, если пользователь сам выключил звук уведомлений в системе.
+      silent: false,
+    }),
+  );
+});
+
+/**
+ * Тап по уведомлению: если приложение уже открыто — фокусируем существующую
+ * вкладку и переходим по ссылке, иначе открываем новую. Иначе на Android
+ * появлялся бы дубль вкладки при каждом уведомлении.
+ */
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    (async () => {
+      const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clientList) {
+        if ('focus' in client) {
+          if ('navigate' in client) {
+            try {
+              await client.navigate(target);
+            } catch {
+              /* навигация может быть запрещена — просто фокусируемся */
+            }
+          }
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(target);
+    })(),
+  );
+});
+
+/**
+ * Браузер иногда ротирует подписку сам (pushsubscriptionchange). Пересоздать
+ * её можно только зная публичный VAPID-ключ, а он приходит с сервера по
+ * авторизованному запросу — из SW это сделать нельзя (нет сессии).
+ * Поэтому просто уведомляем открытые вкладки: приложение на следующем
+ * `visibilitychange` переподпишется через useWebPush().refresh().
+ */
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clientList) client.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' });
+    })(),
+  );
+});
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;

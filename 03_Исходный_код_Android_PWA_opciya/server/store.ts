@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { SqliteStore } from './db.js';
 import type { RefreshRecord } from './refreshTokens.js';
+import type { PushSubscriptionRecord } from './push.js';
 import {
   checkInvite,
   generateInviteCode,
@@ -84,6 +85,11 @@ interface PersistedData {
     refreshTokens?: RefreshRecord[];
     /** Инвайт-коды (v3.17). Хранятся в meta — схема SQLite не меняется. */
     invites?: InviteRecord[];
+    /**
+     * Подписи Web Push (v3.19). Тоже в meta: отдельная таблица потребовала бы
+     * миграции схемы, а объём — единицы записей на пользователя.
+     */
+    pushSubscriptions?: PushSubscriptionRecord[];
   };
 }
 
@@ -479,6 +485,55 @@ export class AppStore {
     return invite;
   }
 
+  // ---------- Web Push (v3.19) ----------
+
+  /** Подписи устройств: все или конкретного пользователя. */
+  public listPushSubscriptions(userId?: string): PushSubscriptionRecord[] {
+    const all = this.data.meta?.pushSubscriptions ?? [];
+    return userId ? all.filter((item) => item.userId === userId) : [...all];
+  }
+
+  /**
+   * Добавление/замена подписи по endpoint. Endpoint уникален: одно устройство —
+   * одна запись, повторная подписка обновляет ключи, а не плодит дубликаты.
+   */
+  public upsertPushSubscription(record: PushSubscriptionRecord): void {
+    const rest = (this.data.meta?.pushSubscriptions ?? []).filter((item) => item.endpoint !== record.endpoint);
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), pushSubscriptions: [...rest, record] };
+    this.scheduleSave();
+  }
+
+  public removePushSubscription(endpoint: string): boolean {
+    const all = this.data.meta?.pushSubscriptions ?? [];
+    const next = all.filter((item) => item.endpoint !== endpoint);
+    if (next.length === all.length) return false;
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), pushSubscriptions: next };
+    this.scheduleSave();
+    return true;
+  }
+
+  public patchPushSubscription(endpoint: string, patch: Partial<PushSubscriptionRecord>): void {
+    const all = this.data.meta?.pushSubscriptions ?? [];
+    const index = all.findIndex((item) => item.endpoint === endpoint);
+    if (index < 0) return;
+    const next = [...all];
+    next[index] = { ...next[index], ...patch, endpoint: next[index].endpoint, userId: next[index].userId };
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), pushSubscriptions: next };
+    this.scheduleSave();
+  }
+
+  /** Удаление всех подписей пользователя (удаление аккаунта, 152-ФЗ). */
+  public deletePushSubscriptionsForUser(userId: string): number {
+    const all = this.data.meta?.pushSubscriptions ?? [];
+    const next = all.filter((item) => item.userId !== userId);
+    const removed = all.length - next.length;
+    if (removed > 0) {
+      this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), pushSubscriptions: next };
+      this.scheduleSave();
+    }
+    return removed;
+  }
+
   /** Поиск пользователя по логину (регистр не важен). */
   public getUserByLogin(login: string): UserAccount | null {
     const clean = login.trim().toLowerCase();
@@ -544,6 +599,15 @@ export class AppStore {
     user.status = 'BLOCKED';
     user.blockReason = 'Аккаунт удалён по запросу пользователя';
     this.data.sessions[user.id] = [];
+    // Подписи Web Push привязаны к устройству пользователя — после удаления
+    // аккаунта они не должны получать уведомления (152-ФЗ).
+    const subs = this.data.meta?.pushSubscriptions ?? [];
+    if (subs.some((item) => item.userId === user.id)) {
+      this.data.meta = {
+        ...(this.data.meta ?? { bootSeq: 1 }),
+        pushSubscriptions: subs.filter((item) => item.userId !== user.id),
+      };
+    }
     this.scheduleSave();
     return true;
   }
