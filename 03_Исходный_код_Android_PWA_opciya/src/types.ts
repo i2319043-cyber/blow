@@ -271,6 +271,31 @@ export interface PushDeliveryResult {
   skipped?: 'DISABLED' | 'NO_SUBSCRIPTIONS' | 'TOPIC_OFF';
 }
 
+/** Сводка пользователя для списка в Приложении №2 (v3.20). */
+export interface ManagerUserSummary extends Omit<UserAccount, 'passwordHash'> {
+  balance: number;
+  lockedStake: number;
+  activeCount: number;
+  historyCount: number;
+}
+
+/** Карточка пользователя: баланс, сверка ledger, история, блокировки. */
+export interface ManagerUserOverview {
+  user: Omit<UserAccount, 'passwordHash'>;
+  balance: number;
+  ledgerReconciliationSum: number;
+  ledgerIntegrityOk: boolean;
+  lockedStake: number;
+  activeForecasts: Forecast[];
+  recentHistory: Forecast[];
+  stats: {
+    totalForecasts: number;
+    winRatePct: number | null;
+    resetsCount: number;
+  };
+  apiContractNote?: string;
+}
+
 /** Инвайт-код в интерфейсе руководителя (v3.19). */
 export interface ManagerInvite {
   code: string;

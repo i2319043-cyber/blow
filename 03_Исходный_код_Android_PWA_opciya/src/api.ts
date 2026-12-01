@@ -1,8 +1,11 @@
 import {
+  AdminAuditEntry,
   Candle,
   ChatAttachment,
   ChatMessage,
   ManagerInvite,
+  ManagerUserOverview,
+  ManagerUserSummary,
   PushConfigResponse,
   PushDeliveryResult,
   PushSubscriptionInfo,
@@ -599,6 +602,52 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // ---------- Пользователи и аудит (Приложение №2, v3.20) ----------
+
+  managerUsers: async () => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ users: ManagerUserSummary[] }>('/api/v1/manager/users', {
+      headers: { 'x-session-token': token },
+    });
+  },
+
+  managerUserOverview: async (userId: string) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<ManagerUserOverview>(
+      `/api/v1/manager/users/${encodeURIComponent(userId)}/overview`,
+      { headers: { 'x-session-token': token } },
+    );
+  },
+
+  managerUserLedger: async (userId: string) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ ledger: LedgerEntry[] }>(
+      `/api/v1/manager/users/${encodeURIComponent(userId)}/ledger`,
+      { headers: { 'x-session-token': token } },
+    );
+  },
+
+  /** Блокировка/разблокировка: причина обязательна (минимум 5 символов), пишется в аудит. */
+  managerSetUserStatus: async (userId: string, status: 'ACTIVE' | 'BLOCKED', reason: string) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ user: UserAccount }>(
+      `/api/v1/manager/users/${encodeURIComponent(userId)}/status`,
+      { method: 'PATCH', headers: { 'x-session-token': token }, body: JSON.stringify({ status, reason }) },
+    );
+  },
+
+  managerAuditLog: async () => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ auditLog: AdminAuditEntry[] }>('/api/v1/manager/audit-log', {
+      headers: { 'x-session-token': token },
+    });
+  },
 
   // ---------- Инвайты (Приложение №2, v3.19) ----------
 

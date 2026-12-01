@@ -309,7 +309,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.20.0';
+const APP_VERSION = process.env.APP_VERSION || '3.20.1';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -1378,7 +1378,9 @@ app.get('/api/v1/manager/users/:id/overview', requireManagerAuth, (req, res) => 
   const decided = history.filter((f) => f.status === 'WON' || f.status === 'LOST').length;
 
   res.json({
-    user,
+    // sanitizeUser: даже руководителю незачем получать scrypt-хеш пароля —
+    // интерфейсу нужны имя, логин, статус и причина блокировки.
+    user: sanitizeUser(user),
     balance: store.getBalance(user.id),
     ledgerReconciliationSum: ledgerSum,
     ledgerIntegrityOk: store.getBalance(user.id) === ledgerSum,
