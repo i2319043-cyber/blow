@@ -298,7 +298,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                 <div
                   className={`flex items-center justify-end gap-1 mt-1 text-[9.5px] tabular-nums ${
-                    isMine ? 'text-blue-200' : 'text-slate-500'
+                    isMine ? 'text-white' : 'text-slate-500'
                   }`}
                 >
                   <span>
@@ -312,9 +312,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {m.status === 'READ' ? (
                         <CheckCheck className="w-3.5 h-3.5 text-emerald-300" />
                       ) : m.status === 'DELIVERED' ? (
-                        <CheckCheck className="w-3.5 h-3.5 text-blue-200" />
+                        <CheckCheck className="w-3.5 h-3.5 text-white" />
                       ) : (
-                        <Check className="w-3.5 h-3.5 text-blue-200" />
+                        <Check className="w-3.5 h-3.5 text-white" />
                       )}
                     </span>
                   )}

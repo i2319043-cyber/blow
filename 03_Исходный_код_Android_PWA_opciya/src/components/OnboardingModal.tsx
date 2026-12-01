@@ -95,7 +95,12 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
     'w-full px-3 py-2.5 rounded-xl bg-[#0B1120]/70 border border-slate-700 text-sm text-white placeholder:text-slate-500 transition focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/25';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#060B16] p-3">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#060B16] p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="onboarding-title"
+    >
       {/* Первый экран приложения — тот же «паспорт», что у кабинета (§38),
           только с клиентским знаком: до входа человек видит, куда попал. */}
       <Backdrop variant="client" />
@@ -110,9 +115,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
           <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-sky-400/25 bg-sky-400/10 px-2.5 py-1 text-[9.5px] font-bold tracking-[0.08em] text-sky-200">
             <Sparkles className="h-3 w-3" /> ВИРТУАЛЬНЫЕ БАЛЛЫ · БЕЗ ДЕНЕГ
           </div>
-          <h1 className="mt-2 text-[24px] leading-tight font-black text-gradient">
+          <h2 id="onboarding-title" className="mt-2 text-[24px] leading-tight font-black text-gradient">
             Прогнозы на реальных котировках
-          </h1>
+          </h2>
           <p className="mx-auto mt-1 max-w-[20rem] text-[11px] leading-relaxed text-slate-400">
             Десять инструментов, десять сроков, честный исход по закрытой свече. Учитесь
             читать рынок, не рискуя ни рублём.
@@ -253,7 +258,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
             <button
               type="submit"
               disabled={loading || !consent152 || !acceptEdu}
-              className="btn-sheen mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-emerald-500 py-3 text-sm font-bold text-white shadow-lg shadow-sky-900/40 transition hover:brightness-110 disabled:bg-slate-700 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 cursor-pointer"
+              className="btn-sheen mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-700 to-emerald-700 py-3 text-sm font-bold text-white shadow-lg shadow-sky-900/40 transition hover:brightness-110 disabled:bg-slate-700 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               {loading ? 'Создаём аккаунт…' : 'Начать работу в «Опции»'}
@@ -294,7 +299,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
             <button
               type="submit"
               disabled={loading}
-              className="btn-sheen mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-emerald-500 py-3 text-sm font-bold text-white shadow-lg shadow-sky-900/40 transition hover:brightness-110 disabled:bg-slate-700 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 cursor-pointer"
+              className="btn-sheen mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-700 to-emerald-700 py-3 text-sm font-bold text-white shadow-lg shadow-sky-900/40 transition hover:brightness-110 disabled:bg-slate-700 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 cursor-pointer"
             >
               <KeyRound className="w-4 h-4" />
               {loading ? 'Вход…' : 'Войти'}

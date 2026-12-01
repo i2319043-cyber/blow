@@ -397,10 +397,12 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
           !canSubmit
             ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed shadow-none'
             : direction === 'HIGHER'
-              ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/70'
+              // Оттенок 700, а не 600: белый текст на emerald-600 даёт 3.65:1,
+              // на 700 — 5.9:1. Кнопка главная, экономить на читаемости нельзя.
+              ? 'bg-emerald-700 hover:bg-emerald-600 text-white shadow-emerald-950/70'
               : direction === 'LOWER'
-                ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-950/70'
-                : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-950/70'
+                ? 'bg-rose-700 hover:bg-rose-600 text-white shadow-rose-950/70'
+                : 'bg-blue-700 hover:bg-blue-600 text-white shadow-blue-950/70'
         }`}
       >
         {submitting ? (

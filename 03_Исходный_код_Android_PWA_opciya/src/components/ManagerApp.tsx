@@ -119,6 +119,8 @@ export const ManagerApp: React.FC = () => {
             </a>
           </header>
 
+          <main>
+          <h1 className="sr-only">Опция №2 — кабинет руководителя</h1>
           {/* «Паспорт» экрана: с первого взгляда видно, что это кабинет
               руководителя, а не клиентское приложение. */}
           <div className="px-4 pt-4 pb-2 text-center">
@@ -220,6 +222,7 @@ export const ManagerApp: React.FC = () => {
             </p>
           </form>
           </div>
+          </main>
         </div>
       </div>
     );

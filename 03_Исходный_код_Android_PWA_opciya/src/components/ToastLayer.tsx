@@ -10,7 +10,14 @@ export interface ToastItem {
 export const ToastLayer: React.FC<{ toasts: ToastItem[] }> = ({ toasts }) => {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-[400px] space-y-1.5 pointer-events-none">
+    // <aside> — landmark: тосты живут поверх приложения, вне <main>, и axe
+    // справедливо считал их «контентом вне областей страницы». aria-live
+    // заставляет скринридер зачитывать уведомление без перехода фокуса.
+    <aside
+      aria-label="Уведомления"
+      aria-live="polite"
+      className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-[400px] space-y-1.5 pointer-events-none"
+    >
       {toasts.map((t) => (
         <div
           key={t.id}
@@ -32,6 +39,6 @@ export const ToastLayer: React.FC<{ toasts: ToastItem[] }> = ({ toasts }) => {
           <span className="leading-snug">{t.message}</span>
         </div>
       ))}
-    </div>
+    </aside>
   );
 };

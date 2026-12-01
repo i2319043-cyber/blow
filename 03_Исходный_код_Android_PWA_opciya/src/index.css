@@ -59,16 +59,64 @@
   --lt-text: #0f172a;
   --lt-text-soft: #334155;
   --lt-text-muted: #475569;
-  --lt-text-faint: #64748b;
-  --lt-up: #059669;
-  --lt-down: #dc2626;
-  --lt-warn: #b45309;
+  --lt-text-faint: #475569;
+  /* Оттенки подобраны по axe-core: red-600 и amber-700 на светлых плашках
+     давали 3.5–4.4:1 — ниже нормы 4.5:1 для мелкого текста. */
+  --lt-up: #065f46;
+  --lt-down: #991b1b;
+  --lt-warn: #92400e;
   --lt-accent: #1d4ed8;
   --lt-on-accent: #ffffff;
 
   background-color: var(--lt-canvas) !important;
   color: var(--lt-text) !important;
 }
+/*
+ * СВЕТЛАЯ ТЕМА: почему здесь селекторы по подстроке класса.
+ *
+ * До v3.34 мост перечислял точные варианты (`bg-[#131C31]`, `bg-[#131C31]/60`
+ * и т. п.), и любая новая прозрачность (`/85`, `/70`) оставалась тёмной, а
+ * текст над ней уже перекрашивался в тёмный — получался тёмный текст на тёмной
+ * карточке (контраст 1.04). axe-core нашёл 50 таких узлов.
+ *
+ * Перечислять варианты бессмысленно: их конечное число только до следующей
+ * правки разметки. Поэтому перекрашиваем по подстроке класса. Минус —
+ * `hover:`-вариант тоже попадает (наведение перестаёт менять фон), это
+ * осознанный компромисс до перехода на CSS-переменные во всей разметке.
+ */
+.theme-light [class*="bg-[#060B16]"] {
+  background-color: var(--lt-canvas) !important;
+}
+.theme-light [class*="bg-[#0B1120]"] {
+  background-color: var(--lt-surface) !important;
+}
+.theme-light [class*="bg-[#0F172A]"] {
+  background-color: var(--lt-card) !important;
+}
+.theme-light [class*="bg-[#131C31]"] {
+  background-color: var(--lt-control) !important;
+}
+.theme-light [class*="bg-[#1B2640]"] {
+  background-color: var(--lt-elevated) !important;
+}
+/* Тонированные плашки (синие, янтарные, красные, изумрудные) на светлом фоне
+   превращаются в бледные подложки — иначе тёмный текст на них не читается. */
+.theme-light [class*="bg-blue-950"],
+.theme-light [class*="bg-slate-900"],
+.theme-light [class*="bg-slate-800"] {
+  background-color: var(--lt-elevated) !important;
+}
+.theme-light [class*="bg-amber-950"],
+.theme-light [class*="bg-rose-950"],
+.theme-light [class*="bg-emerald-950"] {
+  background-color: #fff7ed !important;
+}
+.theme-light [class*="border-blue-9"],
+.theme-light [class*="border-amber-7"],
+.theme-light [class*="border-amber-8"] {
+  border-color: var(--lt-border) !important;
+}
+
 .theme-light .bg-\[\#060B16\] {
   background-color: var(--lt-canvas) !important;
 }
@@ -101,13 +149,24 @@
 .theme-light .border-slate-700\/60 {
   border-color: var(--lt-border) !important;
 }
-.theme-light .text-white:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-amber-600):not(.bg-sky-600),
+.theme-light .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-emerald-600):not(.bg-emerald-700):not(.bg-rose-600):not(.bg-rose-700):not(.bg-amber-600):not(.bg-sky-600):not(.bg-sky-700),
 .theme-light .text-slate-100,
 .theme-light .text-slate-200 {
   color: var(--lt-text) !important;
 }
+.theme-light [class*="bg-slate-700"] {
+  background-color: #cbd5e1 !important;
+}
 .theme-light .bg-blue-600,
 .theme-light .bg-blue-600 *,
+.theme-light .bg-blue-700,
+.theme-light .bg-blue-700 *,
+.theme-light .bg-emerald-700,
+.theme-light .bg-emerald-700 *,
+.theme-light .bg-rose-700,
+.theme-light .bg-rose-700 *,
+.theme-light [class*="from-sky-700"],
+.theme-light [class*="from-sky-700"] *,
 .theme-light .bg-emerald-600,
 .theme-light .bg-emerald-600 *,
 .theme-light .bg-rose-600,
@@ -125,6 +184,16 @@
 .theme-light .text-slate-500 {
   color: var(--lt-text-faint) !important;
 }
+
+/*
+ * Тёмная тема: `text-slate-500` (#62748e) на карточках #131C31 даёт 3.56:1,
+ * а на #0B1120 — 3.95:1. Для мелкого текста (9–11 px) норма 4.5:1, поэтому в
+ * тёмной теме этот оттенок приравнен к slate-400. В светлой теме правило ниже
+ * перебивается более специфичным `.theme-light .text-slate-500`.
+ */
+.text-slate-500 {
+  color: #94a3b8;
+}
 .theme-light .text-emerald-300,
 .theme-light .text-emerald-400 {
   color: var(--lt-up) !important;
@@ -138,11 +207,39 @@
 .theme-light .text-amber-400 {
   color: var(--lt-warn) !important;
 }
+/*
+ * Индиго-акценты (бейджи «уровень», серия, статусы) в тёмной теме светлые
+ * (#c6d2ff), на светлом фоне они давали 1.1–1.8:1. Переводим их в тёмный
+ * индиго — он читается и на бледных подложках, и на белой карточке.
+ */
+.theme-light .text-indigo-100,
+.theme-light .text-indigo-200,
+.theme-light .text-indigo-300,
+.theme-light .text-indigo-400,
+.theme-light .text-violet-200,
+.theme-light .text-violet-300 {
+  color: #3730a3 !important;
+}
 .theme-light .text-blue-200,
 .theme-light .text-blue-300,
 .theme-light .text-sky-200,
 .theme-light .text-sky-300 {
   color: var(--lt-accent) !important;
+}
+
+/* Визуально скрытый, но доступный скринридеру текст: заголовок страницы,
+   пояснения к иконкам. Классический приём — не прячем через display:none,
+   иначе его не прочитает и скринридер. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ============================================================

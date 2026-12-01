@@ -968,6 +968,8 @@ export const App: React.FC = () => {
       <Backdrop variant="client" />
       {!splashDone && <Splash variant="client" onDone={() => setSplashDone(true)} />}
 
+
+
       {/* Subtle Desktop-only Viewport Switcher (Android Mobile Frame vs Full Width) */}
       <div className="hidden sm:flex items-center justify-between w-full max-w-[430px] mb-2 px-1 text-[11px] text-slate-400">
         <div className="flex items-center gap-1.5">
@@ -1022,6 +1024,9 @@ export const App: React.FC = () => {
         />
 
         <main className="flex-1 overflow-y-auto">
+          {/* Заголовок для скринридера: визуально его заменяет шапка, но h1 нужен
+              на странице (v3.34), и он должен быть внутри landmark-области. */}
+          <h1 className="sr-only">Опция — учебный тренажёр прогнозов</h1>
           {activeTab === 'chart' && (
             <div
               className={`pb-2 ${
