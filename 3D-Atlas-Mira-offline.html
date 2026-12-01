@@ -3182,29 +3182,33 @@ function updateLabels(force){
     }
   }
   sweep(nmPool);
-  if(citiesOn&&d<2.55){
-    const maxPer=d<1.65?10:d<1.85?6:d<2.1?3:1;
-    const maxAll=d<1.7?48:d<2.0?28:18;
-    let n=0;
+  if(citiesOn&&d<3.35){
+    const maxAll=70;let n=0;
     const ids=selected?[selected].concat(IDS.filter(i=>i!==selected)):IDS;
     for(const id of ids){
       if(n>=maxAll)break;
       const list=CITYBY[id];if(!list||!list.length)continue;
       const c=INFO[id];if(!c)continue;
       const cap=list[0],vc=dirFor(cap[2],cap[3]);
-      if(id!==selected&&front(vc)<0.28)continue;
-      const sz=c.area?sizePx(c.area,vc):40;
-      if(id!==selected&&sz<52&&d>1.9)continue;
-      const lim=id===selected?Math.max(maxPer,Math.min(list.length,12)):maxPer;
+      const fv=front(vc);
+      if(id!==selected&&fv<0.18)continue;
+      const sz=c.area?sizePx(c.area,vc):80;
+      let lim;
+      if(id===selected)lim=list.length;
+      else if(sz>220)lim=Math.min(list.length,8);
+      else if(sz>140)lim=Math.min(list.length,5);
+      else if(sz>90)lim=Math.min(list.length,3);
+      else if(sz>55)lim=Math.min(list.length,2);
+      else if(d<2.7)lim=1;
+      else continue;
       for(let i=0;i<list.length&&i<lim&&n<maxAll;i++){
         const ct=list[i],v=dirFor(ct[2],ct[3]);
-        if(front(v)<0.32)continue;
+        if(front(v)<0.22)continue;
         const e=ensure(cityPool,id+'_'+i,'cty');
         const sc=toScreen(v);
         const label=cityName(ct)+(i===0?' ★':'');
         if(e._t!==label){e._t=label;e.textContent=label}
         e.style.fontSize=(i===0?'12px':'11px');
-        e.style.opacity=id===selected?'1':'';
         e.style.transform='translate('+(sc.x+7).toFixed(1)+'px,'+(sc.y-7).toFixed(1)+'px)';
         n++;
       }
