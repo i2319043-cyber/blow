@@ -1,0 +1,19 @@
+{
+  "sources": {
+    "public/icon.svg": "b75207b13338e5ae10cda386cc87af316c28bee3254d719669f6189165dc1573",
+    "public/icon-maskable.svg": "acf540cbc53fedfb451a1016c8f32d29276ecb12677a4a663c2cd6b438a9d034",
+    "public/icon-manager.svg": "0fa35328433a040c0511572091694299acc107073641c0b366b0050aed3b3e27"
+  },
+  "outputs": {
+    "public/icon-192.png": "538927935c594af03cbae93b04b0fe2c645bfd2c075832d3b23d65cfd99e013c",
+    "public/icon-512.png": "b20b3fb45456d0379b4973add02a774bfb3c6b7a02eae9e0eefcbca7ec9ab239",
+    "public/apple-touch-icon.png": "9098c904fdec37501b52607cc24eda8e88f377496051014a4af44b225012c019",
+    "resources/icon.png": "828128525ff27c9d4f1fd1c2793e0eab099b8f60e4937d3f35ace1034b665d0b",
+    "public/icon-maskable-192.png": "ed912c3ecc5fcf2b550d092e77d93ff1e2329c9f030140791b725e0f67f3e40a",
+    "public/icon-maskable-512.png": "7671c895d68a95f10fb219616f4533ea996ae2346bbfe663dacf68fd8d70909f",
+    "public/icon-manager-192.png": "2f5b64f881880a4621358cb1125cf3a882f0e894e00d6a78cc4cf809208021c3",
+    "public/icon-manager-512.png": "b22b02438d968b0da3773269d29f63a68cce26212b1a276e149085a764440208",
+    "resources/splash.png": "10f144836b3da94f6b82b7c88f47e2e3a6b8c30c44630045bc4731406f979ed8",
+    "resources/splash-manager.png": "e6c7ce3dbdab171a24fd11e343ec4e365c1b917b4471ce6cb2635ecab157bbdb"
+  }
+}

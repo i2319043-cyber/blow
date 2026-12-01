@@ -15,7 +15,8 @@
  *   npm run icons -- --check  # только проверить, что PNG новее SVG (для CI)
  */
 import { Resvg } from '@resvg/resvg-js';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -80,6 +81,24 @@ function markBody(svg) {
 const checkOnly = process.argv.includes('--check');
 const problems = [];
 
+/** SHA-256 файла — единственный надёжный признак «PNG собран из этого SVG». */
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * Манифест собранных иконок. Время файла для проверки не годится: git при
+ * checkout пишет файлы в порядке индекса, и PNG легко оказывается «старше»
+ * SVG просто из-за алфавита (проверено первым прогоном CI).
+ */
+const MANIFEST = resolve(PUBLIC, 'icons.manifest.json');
+
+/** Что записано при прошлой сборке. */
+let manifest = { sources: {}, outputs: {} };
+if (checkOnly && existsSync(MANIFEST)) {
+  manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'));
+}
+
 for (const job of JOBS) {
   const sourcePath = resolve(ROOT, job.source);
   if (!existsSync(sourcePath)) {
@@ -87,20 +106,30 @@ for (const job of JOBS) {
     continue;
   }
   const svg = readFileSync(sourcePath, 'utf8');
-  const sourceMtime = statSync(sourcePath).mtimeMs;
+  const sourceHash = sha256(svg);
+  // Сначала источник: если SVG правили, а PNG не пересобирали — это и есть
+  // главный случай, который проверка обязана ловить.
+  if (checkOnly && manifest.sources[job.source] !== sourceHash) {
+    problems.push(`SVG изменён без пересборки: ${job.source}`);
+  }
+  manifest.sources[job.source] = sourceHash;
 
   for (const output of job.outputs) {
     const target = resolve(ROOT, output.file);
     if (checkOnly) {
       if (!existsSync(target)) problems.push(`не собран: ${output.file}`);
-      else if (statSync(target).mtimeMs < sourceMtime) problems.push(`старше исходника: ${output.file}`);
+      else if (sha256(readFileSync(target)) !== manifest.outputs[output.file]) {
+        problems.push(`не совпадает с манифестом: ${output.file}`);
+      }
       continue;
     }
     const resvg = new Resvg(svg, {
       fitTo: { mode: 'width', value: output.size },
       background: 'rgba(0,0,0,0)',
     });
-    writeFileSync(target, resvg.render().asPng());
+    const png = resvg.render().asPng();
+    writeFileSync(target, png);
+    manifest.outputs[output.file] = sha256(png);
     console.log(`[icons] ${output.file} — ${output.size}×${output.size}`);
   }
 }
@@ -118,8 +147,19 @@ for (const job of splashJobs) {
     continue;
   }
   const resvg = new Resvg(splashSvg(markBody(svg)), { fitTo: { mode: 'width', value: 2732 } });
-  writeFileSync(target, resvg.render().asPng());
+  const png = resvg.render().asPng();
+  writeFileSync(target, png);
+  manifest.outputs[job.file] = sha256(png);
   console.log(`[icons] ${job.file} — 2732×2732 (сплэш APK)`);
+}
+
+if (!checkOnly) {
+  writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);
+  console.log(`[icons] ${MANIFEST.replace(`${ROOT}/`, '')} — хеши источников и PNG`);
+}
+
+if (checkOnly && !existsSync(MANIFEST)) {
+  problems.push('нет public/icons.manifest.json — выполните npm run icons');
 }
 
 if (checkOnly && problems.length) {
