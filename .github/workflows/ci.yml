@@ -64,6 +64,57 @@ jobs:
           path: 03_Исходный_код_Android_PWA_opciya/dist
           retention-days: 7
 
+      - name: Эксплуатационные скрипты — самопроверка и учебное восстановление
+        # Скрипты для владельца стенда (selfcheck, restore-drill) проверяются на
+        # живом сервере здесь же: иначе они тихо сгниют и «сработают» только
+        # тогда, когда понадобятся по-настоящему.
+        run: |
+          set -o pipefail
+          DATA_DIR="$(mktemp -d)"
+          BACKUP_DIR="$(mktemp -d)"
+          # SERVE_STATIC=1 включает «прод»-режим (раздача dist), поэтому секрет
+          # длиной 32+ и явные разрешения для пилотного стенда.
+          API_PORT=3120 DATA_DIR="$DATA_DIR" SERVE_STATIC=1 \
+            SESSION_SECRET=ci-selfcheck-0123456789abcdef0123456789abcdef \
+            MANAGER_DEMO_CODE=CI-MANAGER \
+            ALLOW_DEMO_MANAGER=1 ALLOW_LEGACY_AUTH=1 \
+            npx tsx server/index.ts > selfcheck-server.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3120/api/v1/health > /dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          # Живой пользователь и проводка: без данных дрилл проверял бы пустую базу.
+          curl -fsS -X POST http://127.0.0.1:3120/api/v1/auth/session \
+            -H 'content-type: application/json' \
+            -d '{"displayName":"CI","contact":"+79990000001","consent152Fz":true,"acceptEduMode":true}' > /dev/null
+          node deploy/backup.mjs "$DATA_DIR/store.sqlite" "$BACKUP_DIR"
+          node scripts/restore-drill.mjs --backup-dir "$BACKUP_DIR" --live "$DATA_DIR/store.sqlite" | tee restore-drill.log
+          node scripts/selfcheck.mjs http://127.0.0.1:3120 --backup-dir "$BACKUP_DIR" | tee selfcheck.log
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+        env:
+          CI: 'true'
+
+      - name: Нагрузочный прогон (дымовой, 40 пользователей)
+        # Скрипт медленный по своей природе, поэтому здесь только проверка, что
+        # он целиком проходит: регистрация → чтение → прогнозы → WebSocket.
+        run: |
+          set -o pipefail
+          node scripts/loadtest.mjs --users 40 --ws 10 --duration 3 --write-duration 2 --ws-duration 2 2>&1 | tee loadtest.log
+
+      - name: Диагностика скриптов (аннотации в check-run)
+        if: failure()
+        run: |
+          for file in selfcheck.log restore-drill.log selfcheck-server.log; do
+            if [ -f "$file" ]; then
+              grep -E "✗|FAIL|ошибка|Error|error" "$file" | tail -15 | while IFS= read -r line; do
+                echo "::error::[$file] ${line}"
+              done
+            fi
+          done
+          tail -20 selfcheck-server.log 2>/dev/null || true
+
 
   postgres:
     name: postgres · хранилище и миграция
