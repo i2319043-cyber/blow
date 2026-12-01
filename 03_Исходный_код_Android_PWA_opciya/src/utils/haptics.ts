@@ -61,6 +61,15 @@ export function haptic(pattern: HapticPattern = 'tap'): void {
   }
   const nav = typeof navigator === 'undefined' ? null : (navigator as VibratingNavigator);
   if (!nav?.vibrate) return;
+  /*
+   * Chrome пишет в консоль ошибку «Blocked call to navigator.vibrate because user
+   * hasn't tapped», если вибрация вызвана без действия пользователя (v3.34).
+   * Ошибка не ловится try/catch и портит отчёт аудита, поэтому вибрацию зовём
+   * только после первого касания страницы.
+   */
+  const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } })
+    .userActivation;
+  if (activation && !activation.hasBeenActive) return;
   try {
     nav.vibrate(PATTERNS[pattern]);
   } catch {

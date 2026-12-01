@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { SqliteStore, type PersistedSnapshot } from './db.js';
+import { emptyDirtyHints, type DirtyHints } from './snapshotDiff.js';
 import { PgStore } from './pg.js';
 import type { RefreshRecord } from './refreshTokens.js';
 import type { PushSubscriptionRecord } from './push.js';
@@ -67,6 +68,19 @@ const STORE_BACKEND: StoreBackend =
  */
 const SAVE_DEBOUNCE_MS =
   Number(process.env.STORE_SAVE_DEBOUNCE_MS) > 0 ? Number(process.env.STORE_SAVE_DEBOUNCE_MS) : 300;
+
+/**
+ * Как часто делать полную сверку снимка с базой (v3.34).
+ *
+ * Инкрементальная запись опирается на подсказки стора «что изменилось».
+ * Пропущенная подсказка означала бы потерянную строку, поэтому раз в минуту
+ * выполняется полный diff — он и есть проверка: сравнивает всё и дописывает
+ * то, чего в базе нет. Стоимость сверки (~30 мс на 1000 участниках) раз в
+ * минуту несравнима с её пользой.
+ */
+const RECONCILE_EVERY_MS = Number(process.env.STORE_RECONCILE_MS) > 0
+  ? Number(process.env.STORE_RECONCILE_MS)
+  : 60_000;
 
 interface PersistedData {
   users: UserAccount[];
@@ -379,6 +393,71 @@ export class AppStore {
     };
   }
 
+  /* ------------------------- что изменилось (v3.34) ------------------------ */
+
+  /**
+   * Подсказки для инкрементальной записи. Стор знает о каждой своей мутации —
+   * здесь это знание собирается в наборы id, чтобы бэкенд сериализовал десяток
+   * изменившихся строк вместо всей базы (см. `server/snapshotDiff.ts`).
+   */
+  private dirty: DirtyHints = emptyDirtyHints();
+  /** Когда последний раз делали полную сверку (`full: true`). */
+  private lastReconcileAt = 0;
+
+  private touchUser(id: string) {
+    this.dirty.users.add(id);
+  }
+  private touchSession(userId: string) {
+    this.dirty.sessions.add(userId);
+  }
+  private touchForecast(id: string) {
+    this.dirty.forecasts.add(id);
+  }
+  private touchChat(id: string) {
+    this.dirty.chat.add(id);
+  }
+  private touchSignals() {
+    this.dirty.signals = true;
+  }
+  private touchEvicted() {
+    this.dirty.evicted = true;
+  }
+
+  /**
+   * Забрать накопленные подсказки (и обнулить счётчик изменений).
+   * Полная сверка включается сама, если прошла минута с предыдущей, — это
+   * страховка от забытой подсказки.
+   */
+  private takeHints(): DirtyHints {
+    const now = Date.now();
+    const full = this.dirty.full || now - this.lastReconcileAt >= RECONCILE_EVERY_MS;
+    const hints: DirtyHints = {
+      users: new Set(this.dirty.users),
+      sessions: new Set(this.dirty.sessions),
+      forecasts: new Set(this.dirty.forecasts),
+      ledger: new Set(this.dirty.ledger),
+      chat: new Set(this.dirty.chat),
+      signals: this.dirty.signals,
+      evicted: this.dirty.evicted,
+      full,
+    };
+    this.dirty = emptyDirtyHints();
+    if (full) this.lastReconcileAt = now;
+    return hints;
+  }
+
+  /** Запись не удалась — подсказки возвращаются, чтобы их не потерять. */
+  private restoreHints(hints: DirtyHints) {
+    for (const id of hints.users) this.dirty.users.add(id);
+    for (const id of hints.sessions) this.dirty.sessions.add(id);
+    for (const id of hints.forecasts) this.dirty.forecasts.add(id);
+    for (const id of hints.ledger) this.dirty.ledger.add(id);
+    for (const id of hints.chat) this.dirty.chat.add(id);
+    if (hints.signals) this.dirty.signals = true;
+    if (hints.evicted) this.dirty.evicted = true;
+    if (hints.full) this.dirty.full = true;
+  }
+
   private scheduleSave() {
     this.mutationSeq += 1;
     if (this.saveTimer) return;
@@ -394,17 +473,23 @@ export class AppStore {
    * пришли новые изменения, задача просто увидит `savedSeq < seq` и не станет
    * писать устаревший снимок.
    */
-  private enqueuePgSave() {
+  private enqueuePgSave(prepared?: DirtyHints) {
     if (!this.pg) return;
     const seq = this.mutationSeq;
+    const hints = prepared ?? this.takeHints();
     this.pgQueue = this.pgQueue.then(async () => {
+      // savedSeq >= seq: этот диапазон изменений уже записан более поздним
+      // снимком, значит подсказки покрыты им и возвращать их не нужно.
       if (!this.pg || this.savedSeq >= seq) return;
       try {
         const snapshot = this.data as unknown as PersistedSnapshot;
-        await this.pg.save(snapshot);
+        await this.pg.save(snapshot, hints);
         this.savedSeq = seq;
       } catch (err) {
+        this.restoreHints(hints);
         console.error('[store] PostgreSQL save error:', err instanceof Error ? err.message : err);
+        // Одна отложенная попытка: без неё подсказки ждали бы следующей мутации.
+        setTimeout(() => this.persistNow(), 1000).unref?.();
       }
     });
   }
@@ -434,18 +519,27 @@ export class AppStore {
     // Ничего не менялось с прошлой удачной записи — не трогаем диск.
     // (savedSeq > 0: на старте нужно записать хотя бы снимок состояния.)
     if (this.savedSeq > 0 && this.mutationSeq === this.savedSeq) return;
+    const hints = this.takeHints();
     if (this.backend === 'postgres' && this.pg) {
-      if (!this.pgReady) return;
-      this.enqueuePgSave();
+      if (!this.pgReady) {
+        this.restoreHints(hints);
+        return;
+      }
+      this.enqueuePgSave(hints);
       return;
     }
     if (this.backend === 'sqlite' && this.sqlite) {
       try {
-        this.sqlite.save(this.data as unknown as Parameters<SqliteStore['save']>[0]);
+        this.sqlite.save(
+          this.data as unknown as Parameters<SqliteStore['save']>[0],
+          hints,
+        );
         this.savedSeq = this.mutationSeq;
         return;
       } catch (err) {
+        this.restoreHints(hints);
         console.error('[store] SQLite save error:', err);
+        setTimeout(() => this.persistNow(), 1000).unref?.();
         return;
       }
     }
@@ -763,6 +857,8 @@ export class AppStore {
         current: true,
       },
     ];
+    this.touchUser(user.id);
+    this.touchSession(user.id);
     this.scheduleSave();
     return user;
   }
@@ -785,6 +881,8 @@ export class AppStore {
     user.status = 'BLOCKED';
     user.blockReason = 'Аккаунт удалён по запросу пользователя';
     this.data.sessions[user.id] = [];
+    this.touchUser(user.id);
+    this.touchSession(user.id);
     // Подписи Web Push привязаны к устройству пользователя — после удаления
     // аккаунта они не должны получать уведомления (152-ФЗ).
     const subs = this.data.meta?.pushSubscriptions ?? [];
@@ -809,7 +907,10 @@ export class AppStore {
     const cleanContact = contact.trim().toLowerCase();
     const existing = this.data.users.find((u) => u.contact.toLowerCase() === cleanContact);
     if (existing) {
-      if (displayName.trim()) existing.displayName = displayName.trim();
+      if (displayName.trim()) {
+        existing.displayName = displayName.trim();
+        this.touchUser(existing.id);
+      }
       this.scheduleSave();
       return existing;
     }
@@ -836,6 +937,8 @@ export class AppStore {
         current: true,
       },
     ];
+    this.touchUser(user.id);
+    this.touchSession(user.id);
     this.appendLedger(
       user.id,
       'INITIAL_GRANT',
@@ -866,6 +969,7 @@ export class AppStore {
     const kept = all.filter((s) => s.current);
     const revokedCount = Math.max(0, all.length - kept.length);
     this.data.sessions[userId] = kept;
+    this.touchSession(userId);
     this.scheduleSave();
     return { sessions: kept, revokedCount };
   }
@@ -926,6 +1030,7 @@ export class AppStore {
       createdAt: Date.now(),
     };
     this.data.ledger.push(entry);
+    this.dirty.ledger.add(entry.id);
     this.scheduleSave();
     return entry;
   }
@@ -958,6 +1063,7 @@ export class AppStore {
 
   public addForecast(forecast: Forecast): Forecast {
     this.data.forecasts.push(forecast);
+    this.touchForecast(forecast.id);
     this.scheduleSave();
     return forecast;
   }
@@ -1033,6 +1139,7 @@ export class AppStore {
       f.netDelta = -f.stake;
     }
 
+    this.touchForecast(f.id);
     this.scheduleSave();
     return { forecast: f, balanceAfter: this.getBalance(f.userId) };
   }
@@ -1042,8 +1149,17 @@ export class AppStore {
     return this.data.signals;
   }
 
+  /**
+   * Движок сигналов правит их на месте (исход, статистика) — подсказку о записи
+   * он сообщает этим методом, иначе изменения ждали бы страховочной сверки.
+   */
+  public markSignalsChanged() {
+    this.touchSignals();
+  }
+
   public setSignals(signals: MarketSignal[]) {
     this.data.signals = signals;
+    this.touchSignals();
     this.scheduleSave();
   }
 
@@ -1055,6 +1171,8 @@ export class AppStore {
       const evicted = this.data.signals.slice(1500);
       this.data.signals = this.data.signals.slice(0, 1500);
       this.absorbEvictedSignals(evicted);
+      this.touchSignals();
+      this.touchEvicted();
     }
     this.scheduleSave();
   }
@@ -1127,6 +1245,7 @@ export class AppStore {
       readAt: null,
     };
     this.data.chatMessages.push(msg);
+    this.touchChat(msg.id);
     this.scheduleSave();
     return msg;
   }
@@ -1185,6 +1304,7 @@ export class AppStore {
       if (m.threadUserId === threadUserId && m.senderRole !== readerRole && m.status !== 'READ') {
         m.status = 'READ';
         m.readAt = now;
+        this.touchChat(m.id);
         updated++;
       }
     }
@@ -1204,6 +1324,7 @@ export class AppStore {
     if (!u) return null;
     u.status = status;
     u.blockReason = status === 'BLOCKED' ? reason : null;
+    this.touchUser(targetUserId);
     this.appendAudit(
       actorId,
       actorName,

@@ -569,6 +569,8 @@ export class SignalEngine extends EventEmitter {
     }
     if (changed) {
       this.refreshAllStats();
+      // исход и статистика правятся на месте — стор должен узнать об этом
+      store.markSignalsChanged();
       store.persistNow();
       this.emit('signalsUpdated');
     }

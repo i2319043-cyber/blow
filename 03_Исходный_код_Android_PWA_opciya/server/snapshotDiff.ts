@@ -233,3 +233,243 @@ export function diffSnapshots(
     diff.deletedEvicted.length;
   return diff;
 }
+
+/* -------------------------- инкрементальная запись (v3.34) ---------------- */
+
+/**
+ * Что изменилось в сторе с прошлой записи.
+ *
+ * Зачем (v3.34). `buildWrittenState` пересобирал строковое представление ВСЕХ
+ * сущностей при каждой записи: на 1000 участниках это ~26–30 мс чистой работы
+ * плюс ~11 мс транзакции. Запись прогноза вставала в очередь за чужими
+ * записями — отсюда p95 335–424 мс при 1000 пользователях.
+ *
+ * Теперь стор сам говорит, что поменялось (он и так знает: каждая мутация идёт
+ * через свой метод), а diff сериализует десяток изменившихся строк. Стоимость
+ * записи пропорциональна числу изменений, а не размеру базы.
+ *
+ * Ошибка в подсказке опасна (потеря записи), поэтому у стора есть страховка:
+ * при старте и далее раз в минуту выполняется полная сверка (`full: true`) —
+ * она сравнивает снимок с базой целиком и дописывает пропущенное.
+ */
+export interface DirtyHints {
+  users: Set<string>;
+  sessions: Set<string>;
+  forecasts: Set<string>;
+  ledger: Set<number>;
+  chat: Set<string>;
+  /** Сигналы и счётчики вытеснения меняются пачками и невелики — целиком. */
+  signals: boolean;
+  evicted: boolean;
+  /** Пере-сверить всё (старт, удаления, периодическая страховка). */
+  full: boolean;
+}
+
+export function emptyDirtyHints(): DirtyHints {
+  return {
+    users: new Set(),
+    sessions: new Set(),
+    forecasts: new Set(),
+    ledger: new Set(),
+    chat: new Set(),
+    signals: false,
+    evicted: false,
+    full: false,
+  };
+}
+
+function emptyDiff(): SnapshotDiff {
+  return {
+    changedUsers: [],
+    deletedUsers: [],
+    changedSessions: [],
+    deletedSessions: [],
+    changedForecasts: [],
+    deletedForecasts: [],
+    changedSignals: [],
+    deletedSignals: [],
+    changedChat: [],
+    deletedChat: [],
+    newLedger: [],
+    newAudit: [],
+    changedEvicted: [],
+    deletedEvicted: [],
+    metaChanged: false,
+    metaValue: '',
+    written: 0,
+    deleted: 0,
+  };
+}
+
+function countDiff(diff: SnapshotDiff): SnapshotDiff {
+  diff.written =
+    diff.changedUsers.length +
+    diff.changedSessions.length +
+    diff.changedForecasts.length +
+    diff.changedSignals.length +
+    diff.changedChat.length +
+    diff.newLedger.length +
+    diff.newAudit.length +
+    diff.changedEvicted.length +
+    (diff.metaChanged ? 1 : 0);
+  diff.deleted =
+    diff.deletedUsers.length +
+    diff.deletedSessions.length +
+    diff.deletedForecasts.length +
+    diff.deletedSignals.length +
+    diff.deletedChat.length +
+    diff.deletedEvicted.length;
+  return diff;
+}
+
+/**
+ * Diff только по изменившимся сущностям. `prev` НЕ меняется: состояние
+ * «что уже в базе» обновляется отдельно (`applyDiffToWritten`) и только после
+ * успешного COMMIT — иначе упавшая транзакция оставила бы ложную уверенность,
+ * что строки записаны.
+ */
+export function diffIncremental(
+  prev: WrittenState,
+  snapshot: PersistedSnapshot,
+  hints: DirtyHints,
+  options: { canonical?: boolean } = {},
+): SnapshotDiff {
+  const stringify = options.canonical ? canonicalJson : (value: unknown) => JSON.stringify(value);
+  const diff = emptyDiff();
+  const full = hints.full;
+
+  // ---- пользователи
+  const usersById = new Map(snapshot.users.map((u) => [u.id, u] as const));
+  for (const id of full ? usersById.keys() : hints.users) {
+    const entity = usersById.get(id);
+    if (!entity) {
+      diff.deletedUsers.push(id);
+      continue;
+    }
+    const payload = stringify(entity);
+    if (prev.users.get(id) !== payload) diff.changedUsers.push([id, payload]);
+  }
+  if (full) {
+    for (const id of prev.users.keys()) if (!usersById.has(id)) diff.deletedUsers.push(id);
+  }
+
+  // ---- сессии
+  for (const userId of full ? Object.keys(snapshot.sessions) : hints.sessions) {
+    const entity = snapshot.sessions[userId];
+    if (!entity) {
+      diff.deletedSessions.push(userId);
+      continue;
+    }
+    const payload = stringify(entity);
+    if (prev.sessions.get(userId) !== payload) diff.changedSessions.push([userId, payload]);
+  }
+  if (full) {
+    for (const userId of prev.sessions.keys()) {
+      if (!(userId in snapshot.sessions)) diff.deletedSessions.push(userId);
+    }
+  }
+
+  // ---- прогнозы
+  const forecastsById = new Map(snapshot.forecasts.map((f) => [f.id, f] as const));
+  for (const id of full ? forecastsById.keys() : hints.forecasts) {
+    const entity = forecastsById.get(id);
+    if (!entity) {
+      diff.deletedForecasts.push(id);
+      continue;
+    }
+    const payload = stringify(entity);
+    if (prev.forecasts.get(id) !== payload) diff.changedForecasts.push({ payload, entity });
+  }
+  if (full) {
+    for (const id of prev.forecasts.keys()) if (!forecastsById.has(id)) diff.deletedForecasts.push(id);
+  }
+
+  // ---- чат
+  const chatById = new Map(snapshot.chatMessages.map((m) => [m.id, m] as const));
+  for (const id of full ? chatById.keys() : hints.chat) {
+    const entity = chatById.get(id);
+    if (!entity) {
+      diff.deletedChat.push(id);
+      continue;
+    }
+    const payload = stringify(entity);
+    if (prev.chat.get(id) !== payload) diff.changedChat.push({ payload, entity });
+  }
+  if (full) {
+    for (const id of prev.chat.keys()) if (!chatById.has(id)) diff.deletedChat.push(id);
+  }
+
+  // ---- журнал операций (append-only): пишем только незнакомые id
+  if (full || hints.ledger.size > 0) {
+    for (const entry of snapshot.ledger) {
+      if (prev.ledger.has(entry.id)) continue;
+      if (!full && !hints.ledger.has(entry.id)) continue;
+      diff.newLedger.push(entry);
+    }
+  }
+
+  // ---- журнал действий руководителя: строк мало, сверяем всегда
+  for (const entry of snapshot.auditLog) {
+    if (!prev.audit.has(entry.id)) diff.newAudit.push(entry);
+  }
+
+  // ---- сигналы (меняются пачками, поэтому целиком)
+  if (full || hints.signals) {
+    for (const signal of snapshot.signals) {
+      const payload = stringify(signal);
+      if (prev.signals.get(signal.id) !== payload) diff.changedSignals.push({ payload, entity: signal });
+    }
+    const ids = new Set(snapshot.signals.map((s) => s.id));
+    for (const id of prev.signals.keys()) if (!ids.has(id)) diff.deletedSignals.push(id);
+  }
+
+  // ---- счётчики вытесненных сигналов
+  if (full || hints.evicted) {
+    const evicted = snapshot.signalEvicted;
+    const next = new Map<string, string>();
+    if (evicted) {
+      for (const [key, c] of Object.entries(evicted.byStrategy)) {
+        next.set(evictedKey('byStrategy', key), `${c.wins},${c.losses},${c.refunds}`);
+      }
+      for (const [key, c] of Object.entries(evicted.bySymbol)) {
+        next.set(evictedKey('bySymbol', key), `${c.wins},${c.losses},${c.refunds}`);
+      }
+    }
+    for (const [key, value] of next) {
+      if (prev.evicted.get(key) !== value) diff.changedEvicted.push([key, value]);
+    }
+    for (const key of prev.evicted.keys()) if (!next.has(key)) diff.deletedEvicted.push(key);
+  }
+
+  // ---- meta: маленькая, сравнивается всегда
+  const metaValue = options.canonical
+    ? canonicalJson(snapshot.meta ?? {})
+    : JSON.stringify(snapshot.meta ?? {});
+  diff.metaValue = metaValue;
+  diff.metaChanged = prev.meta !== metaValue;
+
+  return countDiff(diff);
+}
+
+/**
+ * Запомнить записанное: вызывается бэкендом после успешного COMMIT.
+ * Только здесь меняется `written`, поэтому неудачная транзакция ничего
+ * не «забывает».
+ */
+export function applyDiffToWritten(written: WrittenState, diff: SnapshotDiff): void {
+  for (const [id, payload] of diff.changedUsers) written.users.set(id, payload);
+  for (const id of diff.deletedUsers) written.users.delete(id);
+  for (const [userId, payload] of diff.changedSessions) written.sessions.set(userId, payload);
+  for (const userId of diff.deletedSessions) written.sessions.delete(userId);
+  for (const { payload, entity } of diff.changedForecasts) written.forecasts.set(entity.id, payload);
+  for (const id of diff.deletedForecasts) written.forecasts.delete(id);
+  for (const { payload, entity } of diff.changedSignals) written.signals.set(entity.id, payload);
+  for (const id of diff.deletedSignals) written.signals.delete(id);
+  for (const { payload, entity } of diff.changedChat) written.chat.set(entity.id, payload);
+  for (const id of diff.deletedChat) written.chat.delete(id);
+  for (const entry of diff.newLedger) written.ledger.add(entry.id);
+  for (const entry of diff.newAudit) written.audit.add(entry.id);
+  for (const [key, value] of diff.changedEvicted) written.evicted.set(key, value);
+  for (const key of diff.deletedEvicted) written.evicted.delete(key);
+  if (diff.metaChanged) written.meta = diff.metaValue;
+}

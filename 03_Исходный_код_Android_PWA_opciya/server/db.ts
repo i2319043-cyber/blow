@@ -25,10 +25,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  applyDiffToWritten,
   buildWrittenState,
+  diffIncremental,
   diffSnapshots,
   emptyWrittenState,
   splitEvictedKey,
+  type DirtyHints,
   type WrittenState,
 } from './snapshotDiff.js';
 import type {
@@ -315,10 +318,15 @@ ${APPEND_ONLY_TABLES.map(appendOnlyTriggers).join('\n')}
    * Сравнение идёт по строке JSON: сериализация сущности и так неизбежна,
    * зато сравнение строк дешевле, чем запись и fsync тех же строк в SQLite.
    */
-  save(snapshot: PersistedSnapshot): SaveReport {
+  save(snapshot: PersistedSnapshot, hints?: DirtyHints): SaveReport {
     const started = Date.now();
-    const next = buildWrittenState(snapshot);
-    const diff = diffSnapshots(this.written, next, snapshot);
+    // v3.34: если стор сказал, что именно изменилось, полный пересбор строк
+    // не нужен — diff считается только по этим сущностям.
+    const next = hints && !hints.full ? null : buildWrittenState(snapshot);
+    const diff =
+      hints && next === null
+        ? diffIncremental(this.written, snapshot, hints)
+        : diffSnapshots(this.written, next as WrittenState, snapshot);
 
     if (diff.written === 0 && diff.deleted === 0) {
       const quiet: SaveReport = {
@@ -432,7 +440,8 @@ ${APPEND_ONLY_TABLES.map(appendOnlyTriggers).join('\n')}
     }
 
     // Новое состояние фиксируем только после успешного коммита
-    this.written = next;
+    if (next) this.written = next;
+    else applyDiffToWritten(this.written, diff);
 
     const result: SaveReport = {
       users: diff.changedUsers.length,

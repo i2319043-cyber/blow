@@ -24,10 +24,13 @@ import { Pool } from 'pg';
 import type { PersistedSnapshot } from './db.js';
 import type { AdminAuditEntry, ChatMessage, Forecast, LedgerEntry, MarketSignal, UserAccount, UserSession } from '../src/types.js';
 import {
+  applyDiffToWritten,
   buildWrittenState,
   canonicalJson,
+  diffIncremental,
   diffSnapshots,
   emptyWrittenState,
+  type DirtyHints,
   splitEvictedKey,
   type WrittenState,
 } from './snapshotDiff.js';
@@ -307,11 +310,14 @@ export class PgStore {
    * Записать изменения. Одна транзакция: либо весь diff, либо ничего.
    * Если ничего не изменилось — соединение не берётся вовсе.
    */
-  async save(snapshot: PersistedSnapshot): Promise<PgSaveReport> {
+  async save(snapshot: PersistedSnapshot, hints?: DirtyHints): Promise<PgSaveReport> {
     const started = Date.now();
-    // canonical: jsonb переставляет ключи, поэтому сравниваем каноническую форму
-    const next = buildWrittenState(snapshot, { canonical: true });
-    const diff = diffSnapshots(this.written, next, snapshot, { canonical: true });
+    // canonical: jsonb переставляет ключи, поэтому сравниваем каноническую форму.
+    // v3.34: при наличии подсказок пересобираем строки только изменившихся сущностей.
+    const next = hints && !hints.full ? null : buildWrittenState(snapshot, { canonical: true });
+    const diff = next
+      ? diffSnapshots(this.written, next, snapshot, { canonical: true })
+      : diffIncremental(this.written, snapshot, hints as DirtyHints, { canonical: true });
 
     if (diff.written === 0 && diff.deleted === 0) {
       const quiet = { ...emptyReport(), unchanged: true, durationMs: Date.now() - started, at: Date.now() };
@@ -432,7 +438,8 @@ export class PgStore {
       client.release();
     }
 
-    this.written = next;
+    if (next) this.written = next;
+    else applyDiffToWritten(this.written, diff);
 
     const result: PgSaveReport = {
       users: diff.changedUsers.length,
