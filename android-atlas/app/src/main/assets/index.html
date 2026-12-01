@@ -411,6 +411,17 @@ html.hc .search input,html.hc .pick,html.hc .sel,html.hc .modes .opt,html.hc .to
 #toolsExtra{display:flex;flex-direction:column;gap:6px}
 #toolsMore{font-size:18px;font-weight:700}
 
+.cty{position:absolute;left:0;top:0;color:#eaf6ff;font-size:11px;font-weight:600;text-shadow:0 0 4px #000,0 1px 6px #000;opacity:0;transition:opacity .35s;white-space:nowrap;pointer-events:none}
+.cty.in{opacity:.95}
+.cty small{display:block;font-weight:400;font-size:10px;opacity:.85}
+.clk{color:#9ed7ff;font-variant-numeric:tabular-nums;font-size:13px;margin:4px 0 0}
+.wx{display:flex;gap:8px;flex-wrap:wrap;margin:8px 16px 0}
+.wx span{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;background:rgba(255,255,255,.06)}
+.evf{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.evf button{border:1px solid #fff3;background:transparent;color:#eaf6ff;border-radius:999px;padding:4px 9px;font-size:11px}
+.evf button[aria-pressed="true"]{background:#164b75;border-color:#61c2ff}
+
+
 /* full-screen glass country dossier */
 .app.has-sel .panel{
   position:fixed!important;inset:0!important;z-index:45!important;
@@ -514,6 +525,8 @@ html.offline #cloudBtn,html.offline #etopoBtn,html.offline #isobarBtn,html.offli
       <div class="fb">
         <button id="fQuizFind" type="button">🎯 Викторина: найди страну</button>
         <button id="fQuizCap" type="button">🏛 Викторина: столицы</button>
+        <button id="fQuizCmp" type="button">⚖ Викторина: больше / меньше</button>
+        <button id="fCities" type="button" aria-pressed="true">🏙 Крупные города</button>
         <button id="fMeasure" type="button" aria-pressed="false">📏 Измерить расстояние</button>
         <button id="fTravel" type="button">✈ Путешествие: две страны</button>
         <button id="fEvents" type="button" aria-pressed="false">🌋 События: землетрясения, пожары, штормы</button>
@@ -2867,7 +2880,7 @@ function openViewer(list,n){
 function closeViewer(){if(vw){vw.remove();vw=null}}
 document.addEventListener('keydown',e=>{if(!vw)return;if(e.key==='Escape')closeViewer();else if(e.key==='ArrowRight')vw.querySelector('.nx').click();else if(e.key==='ArrowLeft')vw.querySelector('.pv').click()});
 function afterTab(c){
-  if(st.tabs==='now'){loadHol(c);loadNews(c)}
+  if(st.tabs==='now'){loadHol(c);loadNews(c);fetchWx(selected)}
   else if(st.tabs==='pho')loadGallery(c);
 }
 function renderPanel(){
@@ -2877,8 +2890,8 @@ function renderPanel(){
     return;
   }
   const c=INFO[selected];
-  panel.innerHTML='<div class="ph"><div class="flag" aria-hidden="true">'+c.fl+'</div><div style="min-width:0"><h1>'+esc(cName(c))+'</h1><p>'+esc(cOff(c))+'</p></div><div class="acts"><button class="act" id="favBtn" aria-pressed="'+FAV.includes(selected)+'" aria-label="Избранное" title="Избранное">'+(FAV.includes(selected)?'★':'☆')+'</button><button class="act" id="cmpBtn" aria-label="Сравнить с другой страной" title="Сравнить с другой страной">⇄</button></div><button class="close" id="close" aria-label="Закрыть карточку">✕</button></div>'+
-    metricHtml(c)+marksHtml(selected)+'<div class="tabs" role="tablist">'+TABS.concat(st.tabs==='cmp'?[['cmp','Сравнение']]:[]).map(t=>'<button role="tab" data-tab="'+t[0]+'" aria-selected="'+(t[0]===st.tabs)+'">'+t[1]+'</button>').join('')+'</div><div class="body" id="pbody">'+tabHtml(st.tabs,c)+'</div>';
+  panel.innerHTML='<div class="ph"><div class="flag" aria-hidden="true">'+c.fl+'</div><div style="min-width:0"><h1>'+esc(cName(c))+'</h1><p>'+esc(cOff(c))+'</p><p id="liveClk">'+clockLine(c,selected)+'</p></div><div class="acts"><button class="act" id="favBtn" aria-pressed="'+FAV.includes(selected)+'" aria-label="Избранное" title="Избранное">'+(FAV.includes(selected)?'★':'☆')+'</button><button class="act" id="cmpBtn" aria-label="Сравнить с другой страной" title="Сравнить с другой страной">⇄</button></div><button class="close" id="close" aria-label="Закрыть карточку">✕</button></div>'+
+    metricHtml(c)+wxHtml(selected)+marksHtml(selected)+'<div class="tabs" role="tablist">'+TABS.concat(st.tabs==='cmp'?[['cmp','Сравнение']]:[]).map(t=>'<button role="tab" data-tab="'+t[0]+'" aria-selected="'+(t[0]===st.tabs)+'">'+t[1]+'</button>').join('')+'</div><div class="body" id="pbody">'+tabHtml(st.tabs,c)+'</div>';
   afterTab(c);
 }
 panel.addEventListener('change',e=>{if(e.target.id==='cmpSel'){st.cmp=e.target.value||null;renderPanel();drawHi()}});
@@ -2936,7 +2949,7 @@ function select(id,fly_){
   writeUrl();
   renderPanel();drawHi();if(layer!=='region')drawLegend();
   if(id&&fly_){const c=INFO[id];if(c&&c.ll){const small=(c.area||0)<60000;flyTo(c.ll[0],c.ll[1],Math.min(camera.position.length(),small?1.5:(c.area>3e6?2.3:1.9)))}}
-  if(id)stopSpin();
+  if(id){stopSpin();fetchWx(id)}
   setTimeout(resize,30);
 }
 
@@ -3102,7 +3115,49 @@ setInterval(()=>{if(live.at)loadTemps(true)},10*60000);
 setInterval(()=>{if(isobarsEnabled&&!pressureLoading)refreshPressure()},30*60000);
 
 /* ---------- on-globe labels: country names, temperatures ---------- */
-const LB=$('labels'),nmPool={},tcPool={};
+const LB=$('labels'),nmPool={},tcPool={},cityPool={};
+let citiesOn=true;try{citiesOn=localStorage.getItem('atlasCities')!=='0'}catch(e){}
+const CITIES=[
+ ['Токио','Tokyo',35.68,139.69],['Дели','Delhi',28.61,77.21],['Шанхай','Shanghai',31.23,121.47],
+ ['Сан-Паулу','São Paulo',-23.55,-46.63],['Мехико','Mexico City',19.43,-99.13],['Каир','Cairo',30.04,31.24],
+ ['Дакка','Dhaka',23.81,90.41],['Пекин','Beijing',39.90,116.40],['Мумбаи','Mumbai',19.08,72.88],
+ ['Осака','Osaka',34.69,135.50],['Нью-Йорк','New York',40.71,-74.01],['Карачи','Karachi',24.86,67.01],
+ ['Буэнос-Айрес','Buenos Aires',-34.60,-58.38],['Чунцин','Chongqing',29.56,106.55],['Стамбул','Istanbul',41.01,28.98],
+ ['Калькутта','Kolkata',22.57,88.36],['Манила','Manila',14.60,120.98],['Лагос','Lagos',6.52,3.38],
+ ['Рио-де-Жанейро','Rio de Janeiro',-22.91,-43.17],['Тяньцзинь','Tianjin',39.34,117.36],
+ ['Киншаса','Kinshasa',-4.44,15.27],['Гуанчжоу','Guangzhou',23.13,113.26],['Лос-Анджелес','Los Angeles',34.05,-118.24],
+ ['Москва','Moscow',55.76,37.62],['Шэньчжэнь','Shenzhen',22.54,114.06],['Лахор','Lahore',31.55,74.34],
+ ['Бангалор','Bengaluru',12.97,77.59],['Париж','Paris',48.86,2.35],['Богота','Bogotá',4.71,-74.07],
+ ['Джакарта','Jakarta',-6.21,106.85],['Ченнаи','Chennai',13.08,80.27],['Лима','Lima',-12.05,-77.04],
+ ['Бангкок','Bangkok',13.76,100.50],['Сеул','Seoul',37.57,126.98],['Нагоя','Nagoya',35.18,136.91],
+ ['Йоханнесбург','Johannesburg',-26.20,28.04],['Чикаго','Chicago',41.88,-87.63],['Чэнду','Chengdu',30.57,104.07],
+ ['Сингапур','Singapore',1.35,103.82],['Эр-Рияд','Riyadh',24.71,46.68],['Лондон','London',51.51,-0.13],
+ ['Хошимин','Ho Chi Minh City',10.82,106.63],['Тегеран','Tehran',35.69,51.39],['Эньян','Anyang',36.10,114.35],
+ ['Гонконг','Hong Kong',22.32,114.17],['Багдад','Baghdad',33.32,44.37],['Торонто','Toronto',43.65,-79.38],
+ ['Сантьяго','Santiago',-33.45,-70.67],['Мадрид','Madrid',40.42,-3.70],['Сидней','Sydney',-33.87,151.21],
+ ['Мельбурн','Melbourne',-37.81,144.96],['Берлин','Berlin',52.52,13.40],['Рим','Rome',41.90,12.50],
+ ['Дубай','Dubai',25.20,55.27],['Варшава','Warsaw',52.23,21.01],['Киев','Kyiv',50.45,30.52],
+ ['Санкт-Петербург','Saint Petersburg',59.93,30.32],['Казань','Kazan',55.79,49.12]
+];
+function cityName(c){return A11.lang==='en'?c[1]:c[0]}
+const WX={};
+function tzOff(c,id){const s=LS.get('tz:'+(id||''));if(s&&typeof s.d==='number')return s.d;if(c&&c.ll)return Math.round(c.ll[1]/15)*3600;return 0}
+function clockStr(off){const d=new Date(Date.now()+off*1000);const p=n=>String(n).padStart(2,'0');return p(d.getUTCHours())+':'+p(d.getUTCMinutes())}
+async function fetchWx(id){
+  const c=INFO[id];if(!c||!c.ll)return;
+  try{
+    const u='https://api.open-meteo.com/v1/forecast?latitude='+c.ll[0]+'&longitude='+c.ll[1]+'&current=temperature_2m,precipitation,wind_speed_10m&timezone=auto';
+    const r=await tmo(u,9000);if(!r.ok)throw 0;const j=await r.json();
+    const cur=j.current||{};
+    WX[id]={temp:cur.temperature_2m,rain:cur.precipitation,wind:cur.wind_speed_10m,off:j.utc_offset_seconds||0,tz:j.timezone};
+    if(j.utc_offset_seconds!=null)LS.set('tz:'+id,j.utc_offset_seconds);
+    if(selected===id){const el=$('liveClk');if(el)el.innerHTML=clockLine(c,id);const w=$('wxBox');if(w)w.innerHTML=wxHtml(id)}
+  }catch(e){}
+}
+function clockLine(c,id){const cap=(c.cap&&c.cap[0])||'';return (cap?esc(cap)+' · ':'')+'<span class="clk">'+clockStr(tzOff(c,id))+'</span>'}
+function wxHtml(id){const w=WX[id];if(!w)return '';const ru=A11.lang!=='en';
+  return '<div class="wx" id="wxBox"><span>'+(ru?'t ':'t ')+(w.temp==null?'—':((w.temp>0?'+':'')+f1(w.temp,0)+'°'))+'</span><span>'+(ru?'ветер ':'wind ')+(w.wind==null?'—':f1(w.wind,0)+' м/с')+'</span><span>'+(ru?'осадки ':'rain ')+(w.rain==null?'—':f1(w.rain,1)+' мм')+'</span></div>'}
+
 const tanF=()=>Math.tan(camera.fov*Math.PI/360);
 function toScreen(v){
   const p=v.clone().project(camera);const w=canvas.clientWidth,h=canvas.clientHeight;
@@ -3148,6 +3203,20 @@ function updateLabels(force){
     }
   }
   sweep(nmPool);
+  if(citiesOn&&camera.position.length()<2.35){
+    let n=0;
+    for(const ct of CITIES){
+      if(n>=22)break;
+      const v=dirFor(ct[2],ct[3]);if(front(v)<0.38)continue;
+      const e=ensure(cityPool,'c'+n+ct[1],'cty');
+      const sc=toScreen(v);
+      const label=cityName(ct);
+      if(e._t!==label){e._t=label;e.textContent=label}
+      e.style.transform='translate('+(sc.x+6).toFixed(1)+'px,'+(sc.y-6).toFixed(1)+'px)';
+      n++;
+    }
+  }
+  sweep(cityPool);
   /* detailed temperature grid when zoomed in */
   const show=tn&&d<1.95;
   if(show){
@@ -3243,7 +3312,12 @@ function qNext(){
   const pool=qPool();if(!pool.length)return;Q.busy=false;const id=rnd(pool);Q.cur=id;
   let h='<div class="qh"><b>Викторина</b><span>Счёт: '+Q.score+' / '+Q.n+'</span><button id="qStop" aria-label="Завершить">✕</button></div>';
   if(Q.mode==='find')h+='<div class="qq">Найдите на глобусе: <b>'+esc(cName(id))+'</b></div><button id="qSkip">Пропустить</button>';
-  else{const o=[id];while(o.length<4){const x=rnd(pool);if(!o.includes(x))o.push(x)}o.sort(()=>Math.random()-.5);
+  else if(Q.mode==='cmp'){
+    const mid=['pop','gdp','life','area','hdi'][Math.floor(Math.random()*5)],sp=SPEC[mid];
+    let b=rnd(pool);let guard=0;while((b===id||sp.get(INFO[b])==null)&&guard++<40)b=rnd(pool);
+    const va=sp.get(INFO[id]),vb=sp.get(INFO[b]);const hi=va>=vb?id:b;Q.cur=hi;
+    h+='<div class="qq">Где больше: <b>'+esc(sp.n)+'</b>?</div><div class="qo"><button data-qa="'+id+'">'+INFO[id].fl+' '+esc(cName(id))+'</button><button data-qa="'+b+'">'+INFO[b].fl+' '+esc(cName(b))+'</button></div>';
+  }else{const o=[id];while(o.length<4){const x=rnd(pool);if(!o.includes(x))o.push(x)}o.sort(()=>Math.random()-.5);
     h+='<div class="qq">Столица — <b>'+esc(INFO[id].cap[0])+'</b>. Какая это страна?</div><div class="qo">'+o.map(x=>'<button data-qa="'+x+'">'+INFO[x].fl+' '+esc(cName(x))+'</button>').join('')+'</div>'}
   Q.el.innerHTML=h;Q.el.hidden=false;
 }
@@ -3256,9 +3330,9 @@ function qAnswer(id){
   if(Q.mode==='cap'){Q.el.querySelectorAll('[data-qa]').forEach(x=>{if(x.dataset.qa===Q.cur)x.style.borderColor='#5ec962';else if(x.dataset.qa===id)x.style.borderColor='#d62839'})}
   setTimeout(()=>{if(Q.on)qNext()},ok?700:1800);
 }
-function qStop(){if(!Q.on)return;Q.on=false;Q.el.hidden=true;if(Q.n)toast('Итог викторины: '+Q.score+' из '+Q.n)}
+function qStop(){if(!Q.on)return;Q.on=false;Q.el.hidden=true;if(Q.n){let best=0;try{best=Number(localStorage.getItem('atlasQuizBest')||0)}catch(e){}if(Q.score>best){best=Q.score;try{localStorage.setItem('atlasQuizBest',String(best))}catch(e){}}toast('Итог: '+Q.score+' из '+Q.n+(best?' · рекорд '+best:''))}}
 function qStart(mode){setMeasure(false);Q.on=true;Q.mode=mode;Q.score=0;Q.n=0;featOpen(false);select(null);stopSpin();qNext()}
-$('fQuizFind').onclick=()=>qStart('find');$('fQuizCap').onclick=()=>qStart('cap');
+$('fQuizFind').onclick=()=>qStart('find');$('fQuizCap').onclick=()=>qStart('cap');if($('fQuizCmp'))$('fQuizCmp').onclick=()=>qStart('cmp');if($('fCities')){$('fCities').setAttribute('aria-pressed',String(citiesOn));$('fCities').onclick=()=>{citiesOn=!citiesOn;try{localStorage.setItem('atlasCities',citiesOn?'1':'0')}catch(_){}$('fCities').setAttribute('aria-pressed',String(citiesOn));toast(citiesOn?'Города на глобусе':'Города скрыты')}}
 Q.el.addEventListener('click',e=>{
   if(e.target.closest('#qStop')){qStop();return}
   if(e.target.closest('#qSkip')){Q.n++;qNext();return}
@@ -3268,12 +3342,15 @@ Q.el.addEventListener('click',e=>{
 function copyText(t){try{const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();const ok=document.execCommand('copy');a.remove();return ok}catch(e){return false}}
 $('fShare').onclick=async()=>{
   const c=selected&&INFO[selected];
-  let t=c?c.fl+' '+cName(c)+' — столица '+(c.cap[0]||'—')+', население '+fmtPopFull(c.pop):'3D Атлас Мира';
-  if(c&&layer!=='region'){const s=SPEC[layer],v=s.get(c);if(v!=null&&isFinite(v))t+='; '+s.n+': '+s.fmt(v)}
-  const url=/^https?:/.test(location.href)?location.href.split('#')[0]+(c?'#'+selected:''):'';
-  try{if(navigator.share){await navigator.share({title:'3D Атлас Мира',text:t,url:url||undefined});featOpen(false);return}}catch(e){if(e&&e.name==='AbortError')return}
-  let ok=false;try{await navigator.clipboard.writeText(t+(url?'\n'+url:''));ok=true}catch(e){ok=copyText(t+(url?'\n'+url:''))}
-  toast(ok?'Скопировано в буфер обмена':(c?'Сначала выберите страну':'Не удалось скопировать'));featOpen(false);
+  let txt=c?c.fl+' '+cName(c)+' — '+(c.cap&&c.cap[0]||'—')+', '+fmtPopFull(c.pop):'3D Атлас Мира';
+  if(c&&layer!=='region'){const s=SPEC[layer],v=s.get(c);if(v!=null&&isFinite(v))txt+='; '+s.n+': '+s.fmt(v)}
+  const base=/^https?:/.test(location.href)?location.href.split('#')[0].split('?')[0]:'https://raw.githack.com/i2319043-cyber/blow/51ec15275cfeb695109df66fc90e6b2f092ab93b/3D-Atlas-Mira-offline.html';
+  const url=base+(c?('?c='+selected+(layer&&layer!=='region'?'&layer='+layer:'')):'');
+  const pack=txt+'\n'+url;
+  try{if(navigator.share){await navigator.share({title:'3D Атлас Мира',text:txt,url:url});featOpen(false);return}}catch(e){if(e&&e.name==='AbortError')return}
+  window.open('https://t.me/share/url?url='+encodeURIComponent(url)+'&text='+encodeURIComponent(txt),'_blank','noopener');
+  let ok=false;try{await navigator.clipboard.writeText(pack);ok=true}catch(e){ok=copyText(pack)}
+  toast(ok?(A11.lang==='en'?'Copied + Telegram':'Скопировано, можно вставить в Telegram'):'Telegram');featOpen(false);
 };
 /* accessibility */
 const RAMP_DEF=RAMP.map(x=>x.slice()),RAMP_CB=[[0,'#440154'],[.25,'#3b528b'],[.5,'#21918c'],[.75,'#5ec962'],[1,'#fde725']];
@@ -3375,7 +3452,7 @@ TM.addEventListener('click',e=>{
 TM.addEventListener('change',e=>{if(e.target.closest('#tA,#tB'))travelCalc()});
 $('fTravel').onclick=openTravel;
 /* --- world events: USGS earthquakes + NASA EONET --- */
-const EV={on:false,items:[],mesh:null,timer:0,at:0,live:false};
+const EV={on:false,items:[],mesh:null,timer:0,at:0,live:false,filt:'all'};
 const EV_COL={quake:[1,.62,.2],fire:[1,.25,.15],storm:[.4,.85,1],volc:[.8,.45,1],flood:[.35,.6,1],ice:[.85,.95,1],other:[.75,.75,.75]};
 const EV_NAME={quake:'Землетрясения',fire:'Пожары',storm:'Штормы',volc:'Вулканы',flood:'Наводнения',ice:'Снег и лёд',other:'Прочее'};
 async function evFetch(){
@@ -3395,16 +3472,18 @@ const evMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,uniforms
   fragmentShader:'varying vec3 vC;void main(){vec2 d=gl_PointCoord-.5;float r=length(d);if(r>.5)discard;float ring=smoothstep(.32,.42,r);gl_FragColor=vec4(mix(vC,vec3(1.),ring*.8),.92);}'});
 function evBuild(){
   if(EV.mesh){scene.remove(EV.mesh);EV.mesh.geometry.dispose();EV.mesh=null}
-  if(!EV.items.length)return;
-  const n=EV.items.length,pos=new Float32Array(n*3),col=new Float32Array(n*3),sz=new Float32Array(n);
-  EV.items.forEach((e,i)=>{const v=dirFor(e.lat,e.lon).multiplyScalar(1.045);pos.set([v.x,v.y,v.z],i*3);col.set(EV_COL[e.k]||EV_COL.other,i*3);sz[i]=e.k==='quake'?.012+Math.max(0,(e.mag||2.5)-2.5)*.007:.02});
+  const list=EV.items.filter(e=>!EV.filt||EV.filt==='all'||e.k===EV.filt);
+  if(!list.length)return;
+  const n=list.length,pos=new Float32Array(n*3),col=new Float32Array(n*3),sz=new Float32Array(n);
+  list.forEach((e,i)=>{const v=dirFor(e.lat,e.lon).multiplyScalar(1.045);pos.set([v.x,v.y,v.z],i*3);col.set(EV_COL[e.k]||EV_COL.other,i*3);sz[i]=e.k==='quake'?.012+Math.max(0,(e.mag||2.5)-2.5)*.007:.02});
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('col',new THREE.BufferAttribute(col,3));g.setAttribute('size',new THREE.BufferAttribute(sz,1));
   EV.mesh=new THREE.Points(g,evMat);EV.mesh.frustumCulled=false;EV.mesh.renderOrder=9;scene.add(EV.mesh);
 }
 function evSummary(){
   const c={};EV.items.forEach(e=>c[e.k]=(c[e.k]||0)+1);
   const parts=Object.keys(c).map(k=>'<span style="color:rgb('+EV_COL[k].map(x=>Math.round(x*255)).join(',')+')">●</span> '+EV_NAME[k]+' '+c[k]).join(' · ');
-  return parts+'<br><span style="opacity:.75">USGS, NASA EONET · '+(EV.live?'обновлено '+agoTxt(EV.at):'нет связи, сохранено '+agoTxt(EV.at))+' · коснитесь точки</span>';
+  const keys=['all'].concat(Object.keys(c));const flt='<div class="evf">'+keys.map(k=>'<button data-ef="'+k+'" aria-pressed="'+((EV.filt||'all')===k)+'">'+(k==='all'?'Все':EV_NAME[k])+'</button>').join('')+'</div>';
+  return parts+flt+'<br><span style="opacity:.75">USGS, NASA EONET · '+(EV.live?'обновлено '+agoTxt(EV.at):'нет связи, сохранено '+agoTxt(EV.at))+' · коснитесь точки</span>';
 }
 function evShow(h){
   const box=$('evInfo');
@@ -3426,7 +3505,7 @@ function setEvents(on){
   evRefresh();EV.timer=setInterval(evRefresh,10*60000);featOpen(false);
 }
 $('fEvents').onclick=()=>setEvents(!EV.on);
-$('evInfo').addEventListener('click',e=>{if(e.target.closest('#evBack')){$('evInfo').innerHTML=evSummary()}});
+$('evInfo').addEventListener('click',e=>{if(e.target.closest('#evBack')){$('evInfo').innerHTML=evSummary();return}const b=e.target.closest('[data-ef]');if(b){EV.filt=b.dataset.ef;evBuild();$('evInfo').innerHTML=evSummary()}});
 function evNear(p){
   if(!EV.mesh||!EV.items.length)return null;const v=dirFor(p.lat,p.lon),thr=.03*Math.max(.5,camera.position.length()-1);let best=null,bd=thr;
   for(const e of EV.items){const d=Math.acos(Math.max(-1,Math.min(1,v.dot(dirFor(e.lat,e.lon)))));if(d<bd){bd=d;best=e}}
@@ -3519,7 +3598,7 @@ Promise.resolve().then(()=>[JSON.parse($('dInfo').textContent),JSON.parse($('dGe
   const h=(params.get('c')||location.hash.replace('#','')).toUpperCase();
   if(h&&INFO[h])select(h,true);}catch(e){}
   window.addEventListener('popstate',()=>{try{const params=new URLSearchParams(location.search);const ly=params.get('layer');if(ly&&(ly==='region'||SPEC[ly])&&ly!==layer)setLayer(ly);const h=(params.get('c')||location.hash.replace('#','')).toUpperCase();if(h&&INFO[h]&&h!==selected)select(h,true);else if(!h&&selected)select(null)}catch(e){}});
-  updateSun();setInterval(updateSun,30000);
+  updateSun();setInterval(updateSun,30000);setInterval(()=>{const el=$('liveClk'),id=selected;if(el&&id&&INFO[id])el.innerHTML=clockLine(INFO[id],id)},30000);
   if(!document.hidden)rafId=requestAnimationFrame(loop);
   (function dismissSplash(){
     let started=false;
