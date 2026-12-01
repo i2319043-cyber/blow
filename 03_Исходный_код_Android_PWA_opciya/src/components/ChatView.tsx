@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { ChatAttachment, ChatMessage, OfflineChatItem } from '../types';
 import { api } from '../api';
+import { EmptyState } from '../brand/Illustration';
+import { chatEmptyCopy } from '../utils/emptyStates';
 
 interface ChatViewProps {
   messages: ChatMessage[];
@@ -255,6 +257,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2.5 bg-[#0B1120]">
+        {messages.length === 0 && offlineQueue.length === 0 && (() => {
+          const copy = chatEmptyCopy({ role: 'client' });
+          return copy ? <EmptyState variant="chats" {...copy} size={88} /> : null;
+        })()}
+
         {messages.map((m) => {
           const isMine = m.senderRole === 'USER';
           return (

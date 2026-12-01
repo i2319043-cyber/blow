@@ -3,6 +3,8 @@ import { ArrowLeft, Loader2, MessageSquare, RefreshCw, Send, X } from 'lucide-re
 import { api, createManagerWebSocketUrl } from '../../api';
 import type { ChatMessage, ManagerChatThread } from '../../types';
 import { Badge, Banner, Card, CardTitle, formatDateTime } from './shared';
+import { EmptyState } from '../../brand/Illustration';
+import { chatEmptyCopy, managerThreadsEmptyCopy } from '../../utils/emptyStates';
 
 /**
  * Чат 1-на-1 в Приложении №2 (v3.20.2).
@@ -263,9 +265,12 @@ export const ManagerChats: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Загружаем переписку…
             </div>
           )}
-          {!threadLoading && messages.length === 0 && (
-            <p className="text-[11px] text-slate-500">Сообщений пока нет.</p>
-          )}
+          {!threadLoading &&
+            messages.length === 0 &&
+            (() => {
+              const copy = chatEmptyCopy({ role: 'manager' });
+              return copy ? <EmptyState variant="chats" tone="manager" {...copy} size={84} /> : null;
+            })()}
 
           {messages.map((message) => {
             const mine = message.senderRole === 'MANAGER';
@@ -379,9 +384,18 @@ export const ManagerChats: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
           Диалоги
         </CardTitle>
 
-        {!loading && threads.length === 0 && (
-          <p className="text-[11px] text-slate-500 py-1">Сообщений от участников пока нет.</p>
-        )}
+        {!loading && threads.length === 0 && (() => {
+          const copy = managerThreadsEmptyCopy();
+          return (
+            <EmptyState
+              variant="chats"
+              tone="manager"
+              {...copy}
+              size={92}
+              className="mt-2 border-dashed"
+            />
+          );
+        })()}
 
         {threads.map((thread) => (
           <button

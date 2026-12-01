@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { FORECAST_TAGS, Forecast, LedgerEntry } from '../types';
 import { api, InstrumentWithTick } from '../api';
+import { EmptyState } from '../brand/Illustration';
+import { historyEmptyCopy } from '../utils/emptyStates';
 
 interface HistoryViewProps {
   forecasts: Forecast[];
@@ -379,13 +381,27 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </div>
 
           {filtered.length === 0 ? (
-            <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-6 text-center space-y-1.5">
-              <p className="text-xs font-semibold text-slate-300">Нет прогнозов по выбранным фильтрам</p>
-              <p className="text-[11px] text-slate-500">
-                Сделайте учебный прогноз на вкладке «График» (например, на 30 секунд), чтобы увидеть
-                расчёт и аудит-карточку здесь.
-              </p>
-            </div>
+            <EmptyState
+              variant="history"
+              {...historyEmptyCopy({
+                total: forecasts.length,
+                symbolFilter,
+                statusFilter,
+                dirFilter,
+              })}
+              action={
+                symbolFilter !== 'ALL' || statusFilter !== 'ALL' || dirFilter !== 'ALL'
+                  ? {
+                      label: 'Показать все прогнозы',
+                      onClick: () => {
+                        setSymbolFilter('ALL');
+                        setStatusFilter('ALL');
+                        setDirFilter('ALL');
+                      },
+                    }
+                  : undefined
+              }
+            />
           ) : (
             <div className="space-y-2">
               {filtered.map((f) => {

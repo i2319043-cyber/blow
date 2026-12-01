@@ -14,6 +14,8 @@ import {
 import { api } from '../../api';
 import type { LedgerEntry, ManagerUserOverview, ManagerUserSummary } from '../../types';
 import { Badge, Banner, Card, CardTitle, formatDateTime, formatPoints } from './shared';
+import { EmptyState } from '../../brand/Illustration';
+import { managerUsersEmptyCopy } from '../../utils/emptyStates';
 
 /**
  * Пользователи в Приложении №2 (v3.20).
@@ -178,11 +180,18 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
           </button>
         </div>
 
-        {!loading && filtered.length === 0 && (
-          <p className="text-[11px] text-slate-500 py-1">
-            {query ? 'Никого не нашли — измените запрос.' : 'Пользователей пока нет.'}
-          </p>
-        )}
+        {!loading && filtered.length === 0 && (() => {
+          const copy = managerUsersEmptyCopy({ query, total: users.length });
+          return (
+            <EmptyState
+              variant="search"
+              tone="manager"
+              {...copy}
+              size={92}
+              className="mt-2 border-dashed"
+            />
+          );
+        })()}
 
         {filtered.map((user) => {
           const isOpen = openId === user.id;

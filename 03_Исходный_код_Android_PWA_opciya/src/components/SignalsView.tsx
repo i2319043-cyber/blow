@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { Direction, MarketSignal } from '../types';
 import { InstrumentWithTick } from '../api';
+import { EmptyState } from '../brand/Illustration';
+import { signalsEmptyCopy } from '../utils/emptyStates';
 
 interface SignalsViewProps {
   signals: MarketSignal[];
@@ -97,9 +99,21 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
       {/* Signals List */}
       {filtered.length === 0 ? (
-        <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">
-          По выбранным фильтрам сигналов пока нет. Движок проверяет каждую закрытую свечу.
-        </div>
+        <EmptyState
+          variant="signals"
+          {...signalsEmptyCopy({ total: signals.length, symbolFilter, dirFilter })}
+          action={
+            symbolFilter !== 'ALL' || dirFilter !== 'ALL'
+              ? {
+                  label: 'Сбросить фильтры',
+                  onClick: () => {
+                    setSymbolFilter('ALL');
+                    setDirFilter('ALL');
+                  },
+                }
+              : undefined
+          }
+        />
       ) : (
         <div className="space-y-2.5">
           {filtered.slice(0, 30).map((sig) => {

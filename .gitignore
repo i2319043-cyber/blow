@@ -18,6 +18,9 @@ server/data/
 
 # Покрытие тестов и кэш Vitest
 coverage/
+
+# Предпросмотр рисунков (npm run illustrations:preview) — рабочий вывод, не артефакт
+.preview/
 **/.vitest/
 
 # Деплой: секреты и сертификаты не попадают в git
