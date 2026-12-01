@@ -28,6 +28,7 @@ import { TopBar } from './components/TopBar';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { AppMode, MenuDrawer, MenuLayout } from './components/MenuDrawer';
 import { noteServerTime } from './utils/serverTime';
+import { TickSampler, TickSamples } from './utils/sparkline';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PriceChart, PriceLevel } from './components/PriceChart';
 import { ForecastPanel } from './components/ForecastPanel';
@@ -187,6 +188,11 @@ export const App: React.FC = () => {
 
   const [instruments, setInstruments] = useState<InstrumentWithTick[]>([]);
   const [ticksMap, setTicksMap] = useState<Record<string, MarketTick>>({});
+  // История живых тиков для спарклайнов (v3.32). Копим в ref на каждом тике —
+  // это дёшево, — а в состояние отдаём раз в 2 с: график в списке не должен
+  // перерисовываться десять раз в секунду.
+  const tickSamplerRef = useRef(new TickSampler());
+  const [tickSamples, setTickSamples] = useState<TickSamples>({});
   const [selectedSymbol, setSelectedSymbol] = useState<string>('EUR/USD');
   const [timeframe, setTimeframe] = useState<'15s' | '1m' | '5m' | '15m' | '1h'>('1m');
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -465,6 +471,23 @@ export const App: React.FC = () => {
       wsRef.current?.close();
     };
   }, [user?.id, notify]);
+
+  useEffect(() => {
+    for (const symbol of Object.keys(ticksMap)) {
+      const mid = ticksMap[symbol]?.mid;
+      if (typeof mid === 'number') tickSamplerRef.current.add(symbol, mid);
+    }
+  }, [ticksMap]);
+
+  // Раз в 2 с отдаём накопленное в состояние: спарклайны не должны
+  // перерисовываться на каждом тике, но и «застывать» не имеют права.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = tickSamplerRef.current.takeIfDirty();
+      if (next) setTickSamples(next);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const enrichedInstruments: InstrumentWithTick[] = useMemo(() => {
     return instruments.map((inst) => ({
@@ -928,6 +951,7 @@ export const App: React.FC = () => {
       >
         <TopBar
           instruments={enrichedInstruments}
+          tickSamples={tickSamples}
           selectedSymbol={selectedSymbol}
           onSelectSymbol={setSelectedSymbol}
           favorites={favorites}

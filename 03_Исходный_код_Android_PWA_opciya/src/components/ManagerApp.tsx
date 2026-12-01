@@ -132,9 +132,14 @@ export const ManagerApp: React.FC = () => {
             </p>
           </div>
 
+          {/* Раньше здесь было `w-full` + `mx-4`: ширина считалась как 100 %
+              родителя, а отступы добавлялись сверху — карточка вылезала за
+              правый край экрана на 16 px (поймано скриншотом v3.32). Отступ
+              задаёт обёртка, карточка занимает её ширину целиком. */}
+          <div className="mx-4 mt-4 mb-6 w-auto max-w-md sm:mx-auto">
           <form
             onSubmit={handleSignIn}
-            className="glass-card accent-edge accent-edge-manager mx-4 mt-4 mb-6 p-4 space-y-3 max-w-md w-full sm:mx-auto rounded-2xl"
+            className="glass-card accent-edge accent-edge-manager p-4 space-y-3 rounded-2xl"
           >
             {!demoMode ? (
               <>
@@ -214,6 +219,7 @@ export const ManagerApp: React.FC = () => {
               сверка ledger, чат, инвайты, блокировка с причиной.
             </p>
           </form>
+          </div>
         </div>
       </div>
     );

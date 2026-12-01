@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   Wifi,
@@ -13,11 +14,14 @@ import {
   Search,
 } from 'lucide-react';
 import { InstrumentWithTick } from '../api';
+import { Sparkline } from './Sparkline';
 import { SystemStatus, UserAccount } from '../types';
 import { AppMode } from './MenuDrawer';
 
 interface TopBarProps {
   instruments: InstrumentWithTick[];
+  /** История живых тиков по инструментам — для спарклайнов */
+  tickSamples?: Record<string, number[]>;
   selectedSymbol: string;
   onSelectSymbol: (sym: string) => void;
   favorites: string[];
@@ -37,6 +41,7 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({
   instruments,
+  tickSamples = {},
   selectedSymbol,
   onSelectSymbol,
   favorites,
@@ -257,6 +262,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span className="font-mono tabular-nums text-[10px] text-slate-300">
                   {t ? t.mid.toFixed(inst.decimals) : '—'}
                 </span>
+                <Sparkline values={tickSamples[inst.symbol] ?? []} width={34} height={16} />
                 {t && (
                   <span
                     className={`text-[9.5px] font-bold tabular-nums ${
@@ -309,8 +315,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       )}
 
-      {/* Android Bottom Sheet Instrument Picker (10 Instruments + Search + Favorites) */}
-      {pickerOpen && (
+      {/* Android Bottom Sheet Instrument Picker (10 Instruments + Search + Favorites).
+          Через портал в body: у шапки есть backdrop-blur, а он делает её
+          containing block для position: fixed — шит «прилипал» к шапке и
+          уезжал верх за экран (на телефоне была видна только последняя строка).
+          Портал выносит окно из этого контекста. */}
+      {pickerOpen &&
+        createPortal(
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setPickerOpen(false)}
@@ -440,6 +451,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 ml-2">
+                        {/* Форма движения важнее двух чисел: по спарклайну видно
+                            направление до чтения процента. */}
+                        <Sparkline values={tickSamples[inst.symbol] ?? []} width={52} height={22} />
                         <div className="text-right">
                           <div className="text-sm font-mono tabular-nums font-bold text-white">
                             {t ? t.mid.toFixed(inst.decimals) : '—'}
@@ -469,7 +483,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </header>
   );

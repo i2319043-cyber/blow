@@ -1,6 +1,6 @@
 {
   "name": "opciya-client-app",
-  "version": "3.31.0",
+  "version": "3.32.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -20,6 +20,7 @@
     "push:vapid": "tsx server/tools/vapidKeys.ts",
     "store:migrate": "tsx scripts/migrate-to-postgres.ts",
     "illustrations:preview": "tsx scripts/preview-illustrations.mts",
+    "screenshots": "tsx scripts/screenshots.mts",
     "icons": "node scripts/render-icons.mjs",
     "icons:check": "node scripts/render-icons.mjs --check"
   },
@@ -47,6 +48,7 @@
     "@capacitor/cli": "^7.6.11",
     "@electric-sql/pglite": "^0.6.1",
     "@resvg/resvg-js": "^2.6.2",
+    "@sparticuz/chromium": "^158.0.0",
     "@tailwindcss/vite": "^4.1.8",
     "@types/cors": "^2.8.18",
     "@types/express": "^5.0.2",
@@ -58,6 +60,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.5.1",
     "concurrently": "^9.1.2",
+    "puppeteer-core": "^25.19.0",
     "tailwindcss": "^4.1.8",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { OptionMark, type BrandVariant } from './Logo';
 
 /**
@@ -27,8 +27,21 @@ interface SplashProps {
 }
 
 export const Splash: React.FC<SplashProps> = ({ variant = 'client', minDuration = 1150, onDone }) => {
-  const [visible] = useState(() => !shownThisSession.has(variant));
+  const [visible, setVisible] = useState(() => !shownThisSession.has(variant));
   const [leaving, setLeaving] = useState(false);
+
+  /**
+   * `onDone` в приложении приходит стрелочной функцией из JSX, то есть новым
+   * объектом на каждом рендере. Если держать её в зависимостях эффекта,
+   * таймер заставки перезапускается на каждом тике котировок и заставка…
+   * не уходит никогда (поймано скриншотами в v3.32: кадр с заставкой через
+   * 30 секунд после старта). Поэтому колбэк живёт в ref, а эффект зависит
+   * только от `visible` и `minDuration`.
+   */
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
 
   useEffect(() => {
     if (!visible) return;
@@ -36,12 +49,17 @@ export const Splash: React.FC<SplashProps> = ({ variant = 'client', minDuration 
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const hold = reduceMotion ? 400 : minDuration;
     const fade = window.setTimeout(() => setLeaving(true), hold);
-    const done = window.setTimeout(() => onDone?.(), hold + 480);
+    const done = window.setTimeout(() => {
+      // Заставка убирает себя сама, даже если родитель забыл про onDone:
+      // декоративный слой не имеет права держать приложение.
+      setVisible(false);
+      onDoneRef.current?.();
+    }, hold + 480);
     return () => {
       window.clearTimeout(fade);
       window.clearTimeout(done);
     };
-  }, [visible, minDuration, onDone]);
+  }, [visible, minDuration, variant]);
 
   if (!visible) return null;
 

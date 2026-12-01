@@ -14,6 +14,9 @@ import {
   CandlestickData,
   LineData,
   SeriesMarker,
+  createTextWatermark,
+  ITextWatermarkPluginApi,
+  Time,
 } from 'lightweight-charts';
 import {
   CandlestickChart,
@@ -29,6 +32,15 @@ import { Candle, CorridorQuote, Forecast, MarketTick } from '../types';
 import { CorridorBandPrimitive } from '../chart/corridorBand';
 
 type ChartTimeframe = '15s' | '1m' | '5m' | '15m' | '1h';
+
+/** Полная подпись таймфрейма — для фоновой надписи графика («1 минута»). */
+const TIMEFRAME_LABEL: Record<ChartTimeframe, string> = {
+  '15s': '15 секунд',
+  '1m': '1 минута',
+  '5m': '5 минут',
+  '15m': '15 минут',
+  '1h': '1 час',
+};
 
 export interface PriceLevel {
   id: string;
@@ -134,6 +146,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const priceLinesRef = useRef<IPriceLine[]>([]);
   /** Зона коридора + маркер экспирации (custom primitive, не ломает зум) */
   const corridorBandRef = useRef<CorridorBandPrimitive | null>(null);
+  /** Подпись инструмента на фоне графика — не мешает читать свечи */
+  const watermarkRef = useRef<ITextWatermarkPluginApi<Time> | null>(null);
   const seriesKindRef = useRef<'candles' | 'line'>('candles');
   // Накопленная «живая» свеча: high/low собираются по всем тикам, а не по последнему REST-снимку
   const liveBarRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(
@@ -243,7 +257,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         minBarSpacing: 2,
       },
       width: el.clientWidth,
-      height: el.clientHeight || (showRsi ? 295 : 245),
+      height: el.clientHeight || (showRsi ? 336 : 245),
     });
 
     const priceFormat = {
@@ -337,6 +351,33 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const corridorBand = new CorridorBandPrimitive();
     mainSeries.attachPrimitive(corridorBand);
     corridorBandRef.current = corridorBand;
+    // Подпись на фоне: инструмент крупно, таймфрейм мелко. Прозрачность
+    // подобрана так, чтобы подпись читалась как «бумага», а не как данные.
+    try {
+      const pane = chart.panes()[0];
+      if (pane) {
+        watermarkRef.current = createTextWatermark(pane, {
+          horzAlign: 'center',
+          vertAlign: 'center',
+          lines: [
+            {
+              text: symbol,
+              color: isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(148, 163, 184, 0.10)',
+              fontSize: 46,
+              fontStyle: 'bold',
+            },
+            {
+              text: TIMEFRAME_LABEL[timeframe],
+              color: isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(148, 163, 184, 0.07)',
+              fontSize: 15,
+            },
+          ],
+        });
+      }
+    } catch {
+      // Подпись — украшение: если библиотека её не поддержит, график важнее.
+    }
+
     markersPluginRef.current = markersPlugin;
     ema9Ref.current = ema9;
     ema21Ref.current = ema21;
@@ -349,7 +390,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       if (containerRef.current && chartRef.current) {
         chartRef.current.applyOptions({
           width: containerRef.current.clientWidth,
-          height: containerRef.current.clientHeight || (showRsi ? 295 : 245),
+          height: containerRef.current.clientHeight || (showRsi ? 336 : 245),
         });
       }
     });
@@ -364,6 +405,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       chartRef.current = null;
       mainSeriesRef.current = null;
       markersPluginRef.current = null;
+      watermarkRef.current = null;
       rsiRef.current = null;
     };
     // График пересоздаётся ТОЛЬКО при смене инструмента/таймфрейма.
@@ -409,13 +451,15 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         },
         1,
       );
+      // Линии перекупленности и перепроданности — без подписей: на панели
+      // 96 px подписи «70»/«30» рисовались поверх кривой и читались как мусор
+      // (видно на кадре из scripts/screenshots.mts, v3.32).
       rsiSeries.createPriceLine({
         price: 70,
         color: 'rgba(245, 158, 11, 0.55)',
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: false,
-        title: '70',
       });
       rsiSeries.createPriceLine({
         price: 30,
@@ -423,10 +467,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: false,
-        title: '30',
       });
+      // Панель RSI: своя высота и свои отступы шкалы. При 66 px подписи шкалы
+      // («100.0», «0.0») обрезались снизу и наезжали на ось времени — видел
+      // скриншот (v3.32). 96 px и внутренние поля решают это без правки данных.
       const panes = chart.panes();
-      if (panes[1]) panes[1].setHeight(66);
+      if (panes[1]) panes[1].setHeight(96);
+      try {
+        chart.priceScale('right', 1).applyOptions({
+          scaleMargins: { top: 0.18, bottom: 0.18 },
+          borderVisible: false,
+        });
+      } catch {
+        // шкала панели — оформление, без неё RSI всё равно рисуется
+      }
       rsiRef.current = rsiSeries;
       rsiFreshRef.current = true;
       setSeriesVersion((v) => v + 1);
@@ -1034,7 +1088,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       )}
 
       {/* Live Canvas Container with touch-action: none so 2-finger pinch zooms chart smoothly */}
-      <div className={`relative w-full transition-all ${showRsi ? 'h-[296px] sm:h-[315px]' : 'h-[245px] sm:h-[265px]'}`}>
+      <div className={`relative w-full transition-all ${showRsi ? 'h-[336px] sm:h-[356px]' : 'h-[245px] sm:h-[265px]'}`}>
         <div ref={containerRef} className="w-full h-full touch-none" />
 
         {/* Live Interactive OHLC Crosshair Legend OR Bid/Ask */}
@@ -1062,8 +1116,17 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           )}
         </div>
 
-        <div className="pointer-events-none absolute bottom-1.5 left-2.5 text-[9px] text-slate-500/80">
-          Pinch-to-Zoom 2 пальцами · Lightweight Charts · {latestTick?.source || ''}
+        {/* Раньше здесь стояла строка «Pinch-to-Zoom 2 пальцами · Lightweight
+            Charts · источник» — отладочный текст, который на телефоне
+            переносился и обрезался. Теперь это спокойная подпись источника. */}
+        {/* В левом нижнем углу канваса библиотека рисует логотип TradingView —
+            это требование её лицензии, убрать его нельзя. Подпись сдвинута
+            вправо, чтобы не наезжать на логотип. */}
+        <div className="pointer-events-none absolute bottom-1 left-16 right-12 flex items-center justify-between gap-2 text-[9px] text-slate-500/70">
+          <span className="truncate">
+            {latestTick?.source ? `котировки: ${latestTick.source}` : 'ожидание котировок'}
+          </span>
+          <span className="shrink-0">щипок — масштаб</span>
         </div>
       </div>
     </section>
