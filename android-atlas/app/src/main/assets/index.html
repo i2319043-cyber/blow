@@ -2486,6 +2486,8 @@ function detailWindow(){
   return [Math.max(-180,c.lon-dl),la0,Math.min(180,c.lon+dl),la1,c.lon,c.lat,th];
 }
 function updateDetail(){
+  /* The lat-lon sphere patch reads as a colored square on the globe; keep the full overlay instead. */
+  det.want=false;det.ready=false;detMesh.visible=detHiMesh.visible=false;overlay.visible=true;return;
   const w=detailWindow();
   if(!w){det.want=false;det.ready=false;return}
   det.want=true;
@@ -2510,7 +2512,7 @@ function stepDetail(dt){
   const tgt=(det.want&&det.ready)?1:0;
   detMat.opacity+=(tgt-detMat.opacity)*Math.min(1,dt*9);detHiMat.opacity=detMat.opacity;
   detMesh.visible=detHiMesh.visible=detMat.opacity>.01;
-  overlay.visible=!(det.ready&&det.want&&detMat.opacity>.9);
+  overlay.visible=true;
 }
 
 /* ---------- picking ---------- */
