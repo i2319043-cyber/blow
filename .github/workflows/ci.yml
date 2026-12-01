@@ -108,39 +108,53 @@ jobs:
           set -o pipefail
           npx vitest run tests/pg --reporter=verbose 2>&1 | tee pg-test.log
 
-      - name: Диагностика PG (аннотации в check-run)
-        # Логи джоб из этого окружения не скачиваются, поэтому падение
-        # выносим в аннотации: они читаются через API check-runs и видны
-        # прямо в интерфейсе GitHub.
+      - name: API с STORE_BACKEND=postgres — поднимается, пишет и читает
+        run: |
+          set -o pipefail
+          {
+            API_PORT=3111 STORE_BACKEND=postgres DATA_DIR="$(mktemp -d)" \
+              NODE_ENV=development SESSION_SECRET=ci-postgres-0123456789abcdef \
+              npx tsx server/index.ts > server.log 2>&1 &
+            pid=$!
+            for i in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:3111/api/v1/ready > ready.json 2>/dev/null; then break; fi
+              sleep 1
+            done
+            echo "ready: $(cat ready.json 2>/dev/null)"
+            grep -q '"storageBackend":"postgres"' ready.json
+            curl -fsS http://127.0.0.1:3111/api/v1/health > health.json
+            grep -q '"backend":"postgres"' health.json
+            # Полный путь записи: регистрация пользователя → строки в PG
+            curl -fsS -X POST http://127.0.0.1:3111/api/v1/auth/session \
+              -H 'content-type: application/json' \
+              -d '{"displayName":"CI","contact":"ci@pg.local","consent152Fz":true,"acceptEduMode":true}' \
+              > login.json
+            grep -q '"sessionToken"' login.json
+            echo "users=$(psql "$DATABASE_URL" -tAc 'select count(*) from users')"
+            echo "ledger=$(psql "$DATABASE_URL" -tAc 'select count(*) from balance_ledger')"
+            test "$(psql "$DATABASE_URL" -tAc 'select count(*) from users')" -ge 1
+            test "$(psql "$DATABASE_URL" -tAc 'select count(*) from balance_ledger')" -ge 1
+            kill "$pid" 2>/dev/null || true
+            sleep 2
+            tail -20 server.log
+          } 2>&1 | tee api-smoke.log
+
+      - name: Диагностика (аннотации в check-run)
+        # Логи джоб из этого окружения не скачиваются, поэтому падение выносим
+        # в аннотации: они читаются через API check-runs и видны в интерфейсе.
         if: failure()
         run: |
-          if [ -f pg-test.log ]; then
-            grep -E "FAIL|Error|error:|expected|×|✕|relation|syntax|column" pg-test.log | tail -30 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-          else
-            echo "::error::pg-test.log не создан — упало раньше тестов"
-          fi
-          exit 1
-
-      - name: API с STORE_BACKEND=postgres — поднимается и отвечает
-        run: |
-          set -euo pipefail
-          API_PORT=3111 STORE_BACKEND=postgres DATA_DIR="$(mktemp -d)" \
-            NODE_ENV=development SESSION_SECRET=ci-postgres-0123456789abcdef \
-            npx tsx server/index.ts > server.log 2>&1 &
-          pid=$!
-          trap 'kill $pid 2>/dev/null || true' EXIT
-          for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:3111/api/v1/ready > ready.json 2>/dev/null; then break; fi
-            sleep 1
+          for file in pg-test.log api-smoke.log; do
+            if [ -f "$file" ]; then
+              echo "### $file"
+              grep -E "FAIL|Error|error:|expected|×|✕|relation|syntax|column|users=|ledger=|ready:" "$file" | tail -25 | while IFS= read -r line; do
+                echo "::error::[$file] ${line}"
+              done
+            else
+              echo "::error::$file не создан — упало раньше"
+            fi
           done
-          cat ready.json
-          grep -q '"storageBackend":"postgres"' ready.json
-          curl -fsS http://127.0.0.1:3111/api/v1/health | tee health.json | grep -q '"backend":"postgres"'
-          # Таблицы реально созданы и API писал в них
-          psql "$DATABASE_URL" -tAc "select count(*) from users" | grep -Eq '^[1-9]'
-          tail -20 server.log
+          exit 1
 
   docker:
     name: docker build · smoke
