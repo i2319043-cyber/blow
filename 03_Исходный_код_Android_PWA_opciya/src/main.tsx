@@ -26,3 +26,21 @@ createRoot(document.getElementById('root')!).render(
     {isManagerApp ? <ManagerApp /> : <App />}
   </StrictMode>,
 );
+
+/**
+ * Передача экрана от мгновенной заставки (index.html) к приложению (v3.28).
+ *
+ * Класс `booting` прятал #root, пока React не смонтировался; снимаем его в
+ * следующем кадре, чтобы браузер успел отрисовать первый экран под заставкой —
+ * иначе получился бы короткий белый миг уже после неё.
+ */
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    document.documentElement.classList.remove('booting');
+    // Если заставка почему-то не смонтировалась (ошибка в приложении),
+    // статическая всё равно уйдёт и не закроет интерфейс навсегда.
+    window.setTimeout(() => {
+      document.getElementById('boot-splash')?.remove();
+    }, 1200);
+  });
+});

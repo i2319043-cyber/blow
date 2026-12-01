@@ -85,7 +85,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [instruments, favorites, category, searchQuery]);
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0B1120]/95 backdrop-blur-md border-b border-slate-800/80">
+    <header className="sticky top-0 z-30 bg-[#0B1120]/80 backdrop-blur-xl border-b border-slate-800/80">
+      {/* 2 px «свет» по верхней кромке: шапка перестаёт сливаться с контентом */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-blue-600/0 via-sky-400/70 to-emerald-400/0" />
       {/* Mode Switcher Strip: Учебный / Реальный (заглушка) + Free Feed Badge */}
       <div
         className={`flex items-center justify-between gap-2 px-3 py-1 border-b text-[10.5px] transition-colors ${

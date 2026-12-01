@@ -536,20 +536,26 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
           </span>
         </div>
 
-        {/* Virtual Balance Box */}
-        <div className="bg-[#0B1120] border border-slate-800 rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between">
+        {/* Virtual Balance Box — витрина кабинета (v3.28) */}
+        <div className="relative overflow-hidden accent-edge glass-card rounded-2xl p-3.5 space-y-2">
+          {/* Мягкое свечение за цифрой: читается как «кошелёк», а не как строка */}
+          <div className="pointer-events-none absolute -right-10 -top-12 h-36 w-36 rounded-full bg-blue-500/20 blur-2xl" />
+          <div className="pointer-events-none absolute -left-8 -bottom-14 h-32 w-32 rounded-full bg-emerald-500/10 blur-2xl" />
+          <div className="relative flex items-center justify-between">
             <span className="text-[11px] text-slate-400">Виртуальный баланс</span>
             <span className="text-[10px] text-blue-300 font-semibold">
               Учебные баллы · не деньги
             </span>
           </div>
-          <div className="text-xl font-black text-white tabular-nums">
-            {balance.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} б.
+          <div className="relative text-[28px] leading-none font-black tabular-nums bg-gradient-to-br from-white via-sky-100 to-emerald-200 bg-clip-text text-transparent">
+            {balance.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}
+            <span className="text-[15px] font-bold text-slate-400"> б.</span>
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums pt-1 border-t border-slate-800/80">
+          <div className="relative flex items-center justify-between text-[11px] text-slate-400 tabular-nums pt-1.5 border-t border-slate-700/50">
             <span>В активных прогнозах: {lockedStake.toLocaleString('ru-RU')} б.</span>
-            <span>Записей в ledger: {ledgerCount}</span>
+            <span className="px-1.5 py-0.5 rounded-md bg-slate-800/60 border border-slate-700/50">
+              ledger: {ledgerCount}
+            </span>
           </div>
         </div>
 

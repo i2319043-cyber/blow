@@ -2,17 +2,23 @@
   "id": "/?source=pwa",
   "name": "Опция — Учебный тренажёр прогнозов",
   "short_name": "Опция",
-  "description": "Мобильный учебный тренажёр прогнозирования рыночных котировок на виртуальных баллах",
+  "description": "Учебный тренажёр прогнозирования рыночных котировок на виртуальных баллах: график, сигналы, история и чат с руководителем.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "portrait",
-  "background_color": "#0B1120",
+  "background_color": "#05080F",
   "theme_color": "#0B1120",
   "lang": "ru",
   "dir": "ltr",
-  "categories": ["finance", "education"],
+  "categories": [
+    "finance",
+    "education"
+  ],
   "prefer_related_applications": false,
   "icons": [
     {
@@ -44,36 +50,71 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
     }
   ],
   "shortcuts": [
     {
       "name": "Приложение №2 (руководитель)",
       "short_name": "Руководителю",
-      "description": "Вход руководителя: инвайты, пользователи, чат, блокировки",
+      "description": "Вход руководителя: инвайты, участники, чат, блокировки, аудит",
       "url": "/manager",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [
+        {
+          "src": "/icon-manager-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        },
+        {
+          "src": "/icon-manager-512.png",
+          "sizes": "512x512",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "График и прогноз",
       "short_name": "График",
       "description": "Открыть график выбранного инструмента",
       "url": "/?tab=chart",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "История и аналитика",
       "short_name": "История",
       "description": "Разбор прогнозов по сроку, причине входа и сессии",
       "url": "/?tab=history",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "Кабинет",
       "short_name": "Кабинет",
       "description": "Баланс, журнал операций, настройки",
       "url": "/?tab=cabinet",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

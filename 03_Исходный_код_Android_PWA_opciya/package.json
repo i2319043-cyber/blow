@@ -1,6 +1,6 @@
 {
   "name": "opciya-client-app",
-  "version": "3.27.0",
+  "version": "3.28.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,7 +18,9 @@
     "cap:open": "cap open android",
     "manager:credentials": "tsx server/tools/managerCredentials.ts",
     "push:vapid": "tsx server/tools/vapidKeys.ts",
-    "store:migrate": "tsx scripts/migrate-to-postgres.ts"
+    "store:migrate": "tsx scripts/migrate-to-postgres.ts",
+    "icons": "node scripts/render-icons.mjs",
+    "icons:check": "node scripts/render-icons.mjs --check"
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",
@@ -43,6 +45,7 @@
     "@capacitor/android": "^7.6.11",
     "@capacitor/cli": "^7.6.11",
     "@electric-sql/pglite": "^0.6.1",
+    "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.1.8",
     "@types/cors": "^2.8.18",
     "@types/express": "^5.0.2",

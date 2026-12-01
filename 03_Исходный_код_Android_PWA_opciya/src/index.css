@@ -144,3 +144,277 @@
 .theme-light .text-sky-300 {
   color: var(--lt-accent) !important;
 }
+
+/* ============================================================
+   Бренд-слой (v3.28): заставка, фон, «стекло», градиентный текст.
+   Всё на CSS — без картинок и canvas, чтобы не тратить батарею.
+   ============================================================ */
+
+/* --- Фон --------------------------------------------------- */
+
+.brand-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 50% -10%, #0d1a33 0%, #080e1c 45%, #05080f 100%);
+}
+
+.brand-glow {
+  position: absolute;
+  width: 78vmax;
+  height: 78vmax;
+  border-radius: 999px;
+  filter: blur(70px);
+  opacity: 0.5;
+  will-change: transform;
+}
+
+.brand-glow-a {
+  top: -34vmax;
+  left: -22vmax;
+  background: radial-gradient(circle at 30% 30%, rgba(37, 99, 235, 0.55), transparent 62%);
+  animation: brand-drift-a 26s ease-in-out infinite alternate;
+}
+
+.brand-glow-b {
+  right: -30vmax;
+  bottom: -38vmax;
+  background: radial-gradient(circle at 60% 40%, rgba(16, 185, 129, 0.34), transparent 64%);
+  animation: brand-drift-b 32s ease-in-out infinite alternate;
+}
+
+.brand-backdrop-manager .brand-glow-a {
+  background: radial-gradient(circle at 30% 30%, rgba(79, 70, 229, 0.5), transparent 62%);
+}
+
+.brand-backdrop-manager .brand-glow-b {
+  background: radial-gradient(circle at 60% 40%, rgba(251, 191, 36, 0.22), transparent 64%);
+}
+
+.brand-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.075) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.075) 1px, transparent 1px);
+  background-size: 44px 44px;
+  /* Маска: сетка проявляется к центру и гаснет к краям */
+  -webkit-mask-image: radial-gradient(120% 80% at 50% 25%, #000 20%, transparent 76%);
+  mask-image: radial-gradient(120% 80% at 50% 25%, #000 20%, transparent 76%);
+}
+
+.brand-noise {
+  position: absolute;
+  inset: 0;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.brand-backdrop-subtle .brand-glow {
+  opacity: 0.28;
+}
+
+/* Светлая тема: цветные пятна на белом выглядят грязно — гасим почти полностью */
+.theme-light .brand-backdrop {
+  background: radial-gradient(120% 90% at 50% -10%, #f1f5fb 0%, #e6ecf5 55%, #dfe6f1 100%);
+}
+.theme-light .brand-glow {
+  opacity: 0.18;
+}
+.theme-light .brand-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.05) 1px, transparent 1px);
+}
+.theme-light .brand-noise {
+  opacity: 0.02;
+}
+
+@keyframes brand-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(6vmax, 5vmax, 0) scale(1.08); }
+}
+
+@keyframes brand-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1.04); }
+  to { transform: translate3d(-5vmax, -4vmax, 0) scale(1); }
+}
+
+/* --- «Стеклянные» карточки и акценты ----------------------- */
+
+.glass-card {
+  background: linear-gradient(160deg, rgba(27, 38, 64, 0.82), rgba(19, 28, 49, 0.62));
+  border: 1px solid rgba(100, 116, 139, 0.22);
+  box-shadow:
+    0 1px 0 0 rgba(255, 255, 255, 0.05) inset,
+    0 18px 40px -28px rgba(2, 6, 23, 0.9);
+  backdrop-filter: blur(10px);
+}
+
+.theme-light .glass-card {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.92), rgba(241, 245, 249, 0.78));
+  border-color: rgba(148, 163, 184, 0.45);
+  box-shadow: 0 18px 34px -30px rgba(15, 23, 42, 0.55);
+}
+
+/* Тонкая цветная кромка сверху — «свет» от источника данных */
+.accent-edge {
+  position: relative;
+  overflow: hidden;
+}
+.accent-edge::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.65), rgba(52, 211, 153, 0.5), transparent);
+}
+.accent-edge-manager::before {
+  background: linear-gradient(90deg, transparent, rgba(129, 140, 248, 0.7), rgba(251, 191, 36, 0.55), transparent);
+}
+
+.text-gradient {
+  background: linear-gradient(92deg, #e2e8f0 10%, #7dd3fc 55%, #6ee7b7 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.text-gradient-manager {
+  background: linear-gradient(92deg, #e0e7ff 5%, #a5b4fc 45%, #fcd34d 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Кнопка с «живым» бликом: пробегает только при нажатии — не отвлекает */
+.btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.btn-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-120%);
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.22) 50%, transparent 70%);
+}
+.btn-sheen:active::after {
+  animation: btn-sheen-run 0.55s ease-out;
+}
+
+@keyframes btn-sheen-run {
+  to { transform: translateX(120%); }
+}
+
+/* --- Заставка ---------------------------------------------- */
+
+.splash-root {
+  background:
+    radial-gradient(85% 60% at 50% 32%, rgba(30, 64, 175, 0.34), transparent 70%),
+    radial-gradient(60% 40% at 50% 78%, rgba(16, 185, 129, 0.14), transparent 72%),
+    #05080f;
+  animation: splash-in 0.32s ease-out both;
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.splash-root.splash-leave {
+  opacity: 0;
+  transform: scale(1.015);
+  pointer-events: none;
+}
+
+@keyframes splash-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.splash-halo {
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.34), rgba(37, 99, 235, 0.14) 42%, transparent 68%);
+  filter: blur(6px);
+  animation: splash-halo 3.4s ease-in-out infinite;
+}
+
+.splash-halo-manager {
+  background: radial-gradient(circle, rgba(129, 140, 248, 0.34), rgba(79, 70, 229, 0.16) 42%, transparent 68%);
+}
+
+@keyframes splash-halo {
+  0%, 100% { transform: scale(0.92); opacity: 0.75; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+.splash-mark {
+  animation: splash-mark 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes splash-mark {
+  0% { transform: scale(0.72) rotate(-9deg); opacity: 0; }
+  55% { transform: scale(1.04) rotate(0deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+
+.splash-word {
+  animation: splash-rise 0.75s 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.splash-tag {
+  animation: splash-rise 0.75s 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.splash-foot {
+  animation: splash-rise 0.9s 0.5s ease-out both;
+}
+
+@keyframes splash-rise {
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.splash-bar {
+  width: 132px;
+  height: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.18);
+}
+
+.splash-bar > span {
+  display: block;
+  height: 100%;
+  width: 45%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #38bdf8, #34d399);
+  animation: splash-bar 1.25s ease-in-out infinite;
+}
+
+.splash-bar-manager > span {
+  background: linear-gradient(90deg, transparent, #a5b4fc, #fcd34d);
+}
+
+@keyframes splash-bar {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+/* Уважение к настройке «меньше движения»: остаётся только плавное исчезновение */
+@media (prefers-reduced-motion: reduce) {
+  .brand-glow,
+  .splash-halo,
+  .splash-mark,
+  .splash-word,
+  .splash-tag,
+  .splash-foot,
+  .splash-bar > span {
+    animation: none !important;
+  }
+  .splash-root {
+    animation: none;
+  }
+}

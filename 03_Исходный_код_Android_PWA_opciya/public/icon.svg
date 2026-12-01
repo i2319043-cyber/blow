@@ -1,16 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#1E3A8A"/>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#12203C"/>
+      <stop offset="55%" stop-color="#0C1A33"/>
+      <stop offset="100%" stop-color="#07101F"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0%" stop-color="#10B981"/>
-      <stop offset="100%" stop-color="#3B82F6"/>
+    <linearGradient id="ring" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="45%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
     </linearGradient>
   </defs>
-  <rect width="192" height="192" rx="44" fill="url(#bg)"/>
-  <circle cx="96" cy="96" r="54" fill="none" stroke="url(#accent)" stroke-width="14"/>
-  <path d="M58 112 L84 88 L104 102 L134 68" fill="none" stroke="#F8FAFC" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="134" cy="68" r="8" fill="#10B981"/>
+  <rect width="192" height="192" rx="42" fill="url(#plate)"/>
+  <rect x="1.5" y="1.5" width="189" height="189" rx="41" fill="none" stroke="#1E3A5F" stroke-width="3"/>
+  <circle cx="96" cy="96" r="55" fill="none" stroke="url(#ring)" stroke-width="12"
+          stroke-linecap="round" stroke-dasharray="286 60" transform="rotate(-42 96 96)"/>
+  <path d="M68 120 L86 99 L97 109 L121 82" fill="none" stroke="url(#line)"
+        stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="121" cy="82" r="6.5" fill="#6EE7B7"/>
 </svg>

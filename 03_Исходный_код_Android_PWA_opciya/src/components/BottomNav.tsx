@@ -51,7 +51,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   ];
 
   return (
-    <nav className="sticky bottom-0 z-30 bg-[#0B1120]/98 backdrop-blur-md border-t border-slate-800 px-1 pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5">
+    <nav className="sticky bottom-0 z-30 bg-[#0B1120]/85 backdrop-blur-xl border-t border-slate-800/80 px-1 pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5">
+      {/* Тонкая цветная линия сверху: связывает панель с фоном приложения */}
+      <div className="pointer-events-none absolute inset-x-0 -top-px h-px bg-gradient-to-r from-transparent via-blue-500/40 to-transparent" />
       <div className="grid grid-cols-5 gap-0.5">
         {items.map((item) => {
           const Icon = item.icon;
@@ -62,12 +64,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               type="button"
               onClick={() => onChangeTab(item.id)}
               className={`relative flex flex-col items-center justify-center py-1.5 rounded-xl transition cursor-pointer ${
-                active ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
+                active ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <div
-                className={`relative flex items-center justify-center w-11 h-7 rounded-full transition ${
-                  active ? 'bg-blue-500/20' : ''
+                className={`relative flex items-center justify-center w-11 h-7 rounded-full transition-all duration-300 ${
+                  active
+                    ? 'bg-gradient-to-br from-blue-500/30 to-emerald-400/20 ring-1 ring-sky-400/40 shadow-[0_6px_18px_-10px_rgba(56,189,248,0.9)]'
+                    : ''
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -79,9 +83,12 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                   </span>
                 )}
               </div>
-              <span className={`text-[10.5px] mt-0.5 ${active ? 'font-bold' : 'font-medium'}`}>
+              <span className={`text-[10.5px] mt-0.5 transition ${active ? 'font-bold' : 'font-medium'}`}>
                 {item.label}
               </span>
+              {active && (
+                <span className="absolute -top-[3px] h-[2px] w-6 rounded-full bg-gradient-to-r from-sky-400 to-emerald-400" />
+              )}
             </button>
           );
         })}

@@ -43,6 +43,8 @@ import { useServiceWorkerUpdate } from './pwa/useServiceWorkerUpdate';
 import { listenNotificationTaps, refreshNativePushToken } from './utils/nativePush';
 import { bindAndroidBackButton, isNative, syncStatusBar } from './utils/native';
 import { PinLockOverlay } from './components/PinLockOverlay';
+import { Backdrop } from './brand/Backdrop';
+import { Splash } from './brand/Splash';
 import { playSound } from './utils/sound';
 import { haptic } from './utils/haptics';
 import { pushLocalNotification } from './utils/notifications';
@@ -60,6 +62,13 @@ interface BeforeInstallPromptEvent extends Event {
 
 export const App: React.FC = () => {
   const { updateAvailable, applyUpdate, dismiss: dismissUpdate } = useServiceWorkerUpdate();
+
+  /**
+   * Заставка (v3.28). Показывается один раз за сессию и не ждёт данных:
+   * приложение под ней уже живёт, поэтому медленный сервер не превращается
+   * в «заставку навсегда».
+   */
+  const [splashDone, setSplashDone] = useState(false);
 
   const [onboarded, setOnboarded] = useState<boolean>(
     () => localStorage.getItem('opciya_onboarded') === '1',
@@ -883,6 +892,9 @@ export const App: React.FC = () => {
         theme === 'light' ? 'theme-light' : ''
       }`}
     >
+      <Backdrop variant="client" />
+      {!splashDone && <Splash variant="client" onDone={() => setSplashDone(true)} />}
+
       {/* Subtle Desktop-only Viewport Switcher (Android Mobile Frame vs Full Width) */}
       <div className="hidden sm:flex items-center justify-between w-full max-w-[430px] mb-2 px-1 text-[11px] text-slate-400">
         <div className="flex items-center gap-1.5">
@@ -908,7 +920,7 @@ export const App: React.FC = () => {
 
       {/* Main Mobile App Container */}
       <div
-        className={`relative w-full flex flex-col bg-[#0B1120] text-slate-100 min-h-screen sm:min-h-[820px] ${
+        className={`relative z-[1] w-full flex flex-col bg-[#0B1120]/88 backdrop-blur-[3px] text-slate-100 min-h-screen sm:min-h-[820px] ${
           androidFrame
             ? 'max-w-[430px] sm:rounded-[28px] sm:border sm:border-slate-700/80 sm:shadow-2xl sm:shadow-black/80 sm:overflow-hidden'
             : 'max-w-[960px] xl:max-w-[1280px] sm:rounded-2xl sm:border sm:border-slate-800 sm:overflow-hidden'

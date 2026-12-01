@@ -252,3 +252,40 @@ Keystore можно создать прямо на телефоне: JDK ест�
    чаще всего это неверный пароль keystore (`keystore password was incorrect`) или отсутствующий
    alias.
 3. Артефакт публикуется только успешным прогоном: у перезапущенного он появится заново.
+
+## Иконки и заставка APK (v3.28)
+
+Знак и заставки собираются из SVG — руками PNG не правятся:
+
+```bash
+npm run icons          # все PNG из public/*.svg + resources/ для APK
+npm run icons:check    # проверить, что PNG новее SVG (это делает CI)
+```
+
+Что получается:
+
+| Файл | Для чего |
+| --- | --- |
+| `public/icon-192.png`, `icon-512.png` | иконка PWA и APK |
+| `public/icon-maskable-*.png` | адаптивная иконка Android (знак уже в безопасной зоне) |
+| `public/icon-manager-*.png` | ярлык «Приложение №2» в манифесте (индиго-золотой щит) |
+| `public/apple-touch-icon.png` | иконка на домашнем экране iOS |
+| `resources/icon.png` (1024) | исходник для `@capacitor/assets` |
+| `resources/splash.png`, `splash-manager.png` (2732×2732) | нативная заставка APK |
+
+Нативная заставка (то, что видно до загрузки WebView):
+
+```bash
+npm install -D @capacitor/assets
+npx capacitor-assets generate --android      # разложит иконки и сплэши по android/
+npx cap sync android
+```
+
+После этого в APK порядок такой: заставка Android (знак на тёмном фоне) → WebView
+загружает `index.html` с мгновенной заставкой (без белого мига) → короткая
+анимированная заставка приложения → интерфейс. Три этапа склеены по цвету
+`#05080F`, поэтому перехода «вспышка белого» нет.
+
+Если `@capacitor/assets` не используется, APK всё равно покажет заставку
+Android 12+ автоматически (по иконке приложения) и мгновенную заставку из
+`index.html` — просто без отдельной картинки.

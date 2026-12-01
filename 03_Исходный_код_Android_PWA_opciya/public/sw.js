@@ -28,6 +28,9 @@ const SHELL_ASSETS = [
   '/icon-512.png',
   '/icon-maskable-192.png',
   '/icon-maskable-512.png',
+  '/icon-maskable.svg',
+  '/icon-manager-192.png',
+  '/icon-manager-512.png',
   '/apple-touch-icon.png',
 ];
 
