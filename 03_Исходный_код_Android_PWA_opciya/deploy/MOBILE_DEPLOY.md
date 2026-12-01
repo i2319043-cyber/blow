@@ -227,6 +227,37 @@ docker compose -f deploy/docker-compose.yml exec -T postgres \
   pg_dump -U opciya opciya | gzip > /var/backups/opciya/pg-$(date +%F).sql.gz
 ```
 
+## Два инстанса API: Redis (v3.26)
+
+Один инстанс работает без Redis. Redis нужен, когда API больше одного (синий/зелёный
+деплой, горизонтальное масштабирование): без него пользователь, подключённый к инстансу B,
+не получает сообщения чата и сигналы, созданные на инстансе A, — WebSocket-соединения живут
+в памяти процесса.
+
+```bash
+cd /opt/opciya
+docker compose -f deploy/docker-compose.yml --profile cluster up -d redis
+# в deploy/.env добавить и перезапустить api:
+#   REDIS_URL=redis://redis:6379
+docker compose -f deploy/docker-compose.yml up -d api
+curl -s https://<домен>/api/v1/health | grep -o '"bus":{[^}]*}'
+# ожидаем: "bus":{"mode":"redis", ...}
+```
+
+Что даёт Redis:
+
+- **шина событий** — `broadcastToUser`/`broadcastAll` публикуют событие в канал, остальные
+  инстансы доставляют его своим соединениям; своё эхо отбрасывается по `instanceId`,
+  поэтому в WS сообщение не приходит дважды;
+- **общий rate limiter** — порог на IP общий для всех инстансов, а не «поровну на каждый».
+
+Если Redis лёг, приложение продолжает работать: события доставляются внутри каждого
+инстанса, лимиты считаются локально (fail-open, как и раньше). `/health` в этом случае
+показывает `"mode":"local"` — это и есть индикатор деградации.
+
+Хранилище: данные в Redis отсутствуют (команда запуска без `--save`), перезапуск ничего
+не теряет.
+
 ## Обслуживание
 
 ```bash

@@ -27,6 +27,7 @@ import { store } from './store.js';
 import { PUSH_TOPICS, PushService, readPushConfig, type SubscriptionInput } from './push.js';
 import { FcmService, readFcmConfig, type FcmNotification } from './fcm.js';
 import { rateLimit, rateLimitStats } from './rateLimit.js';
+import { EventBus, type BusMessage } from './fanout.js';
 import { formatIssues, hasErrors, readConfig, validateConfig } from './config.js';
 import { accessLog } from './accessLog.js';
 import { readDemoManagerCode, readManagerCredentials, verifyManagerLogin } from './managerAuth.js';
@@ -284,22 +285,39 @@ interface ClientSocket {
 }
 const wsClients = new Set<ClientSocket>();
 
-function broadcastAll(payload: unknown) {
-  const str = JSON.stringify(payload);
+/**
+ * Доставка в соединения ЭТОГО процесса (v3.26). Вызывается и напрямую шиной
+ * для локальных событий, и при получении события из Redis от другого инстанса.
+ */
+function deliverToLocalSockets(message: BusMessage) {
+  if (message.type === 'all') {
+    const str = JSON.stringify(message.payload);
+    for (const c of wsClients) {
+      if (c.ws.readyState === WebSocket.OPEN) c.ws.send(str);
+    }
+    return;
+  }
+  const str = JSON.stringify(message.payload);
   for (const c of wsClients) {
-    if (c.ws.readyState === WebSocket.OPEN) {
+    if (c.ws.readyState === WebSocket.OPEN && (c.userId === message.userId || c.role === 'MANAGER')) {
       c.ws.send(str);
     }
   }
 }
 
+/**
+ * Шина событий (v3.26): локальная доставка + публикация в Redis, чтобы
+ * соединения на других инстансах тоже получили событие. Без REDIS_URL
+ * работает ровно как раньше — только внутри процесса.
+ */
+const eventBus = new EventBus({ deliver: deliverToLocalSockets });
+
+function broadcastAll(payload: unknown) {
+  eventBus.publishAll(payload);
+}
+
 function broadcastToUser(userId: string, payload: unknown) {
-  const str = JSON.stringify(payload);
-  for (const c of wsClients) {
-    if (c.ws.readyState === WebSocket.OPEN && (c.userId === userId || c.role === 'MANAGER')) {
-      c.ws.send(str);
-    }
-  }
+  eventBus.publishUser(userId, payload);
 }
 
 /**
@@ -349,7 +367,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.25.1';
+const APP_VERSION = process.env.APP_VERSION || '3.26.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -380,6 +398,11 @@ app.get('/api/v1/health', (_req, res) => {
     managerAuth: CONFIG.managerAuth,
     /** Web Push: включён ли канал уведомлений и откуда взяты VAPID-ключи. */
     push: { enabled: pushService.enabled, ephemeral: pushService.ephemeral },
+    /**
+     * Шина событий (v3.26): redis — события доходят до соединений на других
+     * инстансах, local — только внутри процесса.
+     */
+    bus: eventBus.stats,
     /** FCM: канал для APK. Включён только при наличии сервисного аккаунта. */
     fcm: { enabled: fcmService.enabled, projectId: fcmService.enabled ? fcmService.projectId : null },
     node: process.version,
@@ -1942,6 +1965,20 @@ async function main() {
     }),
   );
 
+  // Шина событий (v3.26): подписка на канал Redis, чтобы чат и сигналы
+  // доходили до пользователей, подключённых к другим инстансам.
+  const redisUrl = process.env.REDIS_URL;
+  if (redisUrl && eventBus.attachRedis(redisUrl)) {
+    const subscribed = await eventBus.start();
+    console.log(
+      subscribed
+        ? `[bus] Redis-подписка активна (инстанс ${eventBus.id.slice(0, 8)}), события общие для всех инстансов`
+        : '[bus] Redis недоступен — события только внутри инстанса',
+    );
+  } else {
+    console.log('[bus] REDIS_URL не задан — события только внутри инстанса');
+  }
+
   // PostgreSQL (v3.25): подтягиваем данные до старта сервера — принимать
   // запросы с пустым стором нельзя.
   if (store.requiresAsyncInit) {
@@ -1990,6 +2027,7 @@ async function main() {
       }
     }
     server.close(() => {
+      eventBus.close();
       // PG пишет асинхронно: сначала дожидаемся очереди, потом выходим,
       // иначе последняя транзакция (например, расчёт прогноза) потеряется.
       void store

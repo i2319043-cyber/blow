@@ -86,6 +86,27 @@ services:
         max-size: '10m'
         max-file: '3'
 
+  redis:
+    # Только для нескольких инстансов api: общий rate limiter и шина событий
+    # (чат/сигналы доходят до пользователя на любом инстансе). Один инстанс
+    # работает без Redis.
+    image: redis:7-alpine
+    profiles: ['cluster']
+    restart: unless-stopped
+    command: ['redis-server', '--save', '', '--appendonly', 'no', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    expose:
+      - '6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

@@ -156,6 +156,77 @@ jobs:
           done
           exit 1
 
+  redis:
+    name: redis · события между инстансами
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: 03_Исходный_код_Android_PWA_opciya
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 03_Исходный_код_Android_PWA_opciya/package-lock.json
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: PUBLISH/SUBSCRIBE на настоящем Redis
+        # tests/redis пропускается без REDIS_URL, поэтому локально не мешает,
+        # а здесь проверяется на реальном сервере (две шины, изоляция каналов).
+        run: |
+          set -o pipefail
+          npx vitest run tests/redis --reporter=verbose 2>&1 | tee redis-test.log
+
+      - name: API с REDIS_URL — поднимается и показывает режим шины
+        run: |
+          set -o pipefail
+          {
+            API_PORT=3112 DATA_DIR="$(mktemp -d)" NODE_ENV=development \
+              SESSION_SECRET=ci-redis-0123456789abcdef REDIS_URL="$REDIS_URL" \
+              npx tsx server/index.ts > server.log 2>&1 &
+            pid=$!
+            for i in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:3112/api/v1/health > health.json 2>/dev/null; then break; fi
+              sleep 1
+            done
+            grep -q '"mode":"redis"' health.json
+            grep -q 'Redis-подписка активна' server.log
+            kill "$pid" 2>/dev/null || true
+            sleep 1
+            tail -10 server.log
+          } 2>&1 | tee api-redis.log
+
+      - name: Диагностика (аннотации в check-run)
+        if: failure()
+        run: |
+          for file in redis-test.log api-redis.log; do
+            if [ -f "$file" ]; then
+              grep -E "FAIL|Error|error:|expected|×|✕|mode|Redis" "$file" | tail -20 | while IFS= read -r line; do
+                echo "::error::[$file] ${line}"
+              done
+            else
+              echo "::error::$file не создан — упало раньше"
+            fi
+          done
+          exit 1
+
   docker:
     name: docker build · smoke
     runs-on: ubuntu-latest
