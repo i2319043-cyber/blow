@@ -271,6 +271,18 @@ export interface PushDeliveryResult {
   skipped?: 'DISABLED' | 'NO_SUBSCRIPTIONS' | 'TOPIC_OFF';
 }
 
+/** Ветка чата в списке руководителя (v3.20). */
+export interface ManagerChatThread {
+  userId: string;
+  displayName: string;
+  status: UserStatus;
+  lastMessageAt: number;
+  lastMessagePreview: string;
+  lastSenderRole: UserRole;
+  unreadForManager: number;
+  total: number;
+}
+
 /** Сводка пользователя для списка в Приложении №2 (v3.20). */
 export interface ManagerUserSummary extends Omit<UserAccount, 'passwordHash'> {
   balance: number;

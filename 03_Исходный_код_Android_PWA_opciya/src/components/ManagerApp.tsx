@@ -4,6 +4,7 @@ import {
   KeyRound,
   Loader2,
   LogOut,
+  MessageSquare,
   ShieldCheck,
   ScrollText,
   Ticket,
@@ -14,6 +15,7 @@ import { managerSignIn, managerSignOut, managerSignedIn } from '../api';
 import { ManagerInvites } from './manager/ManagerInvites';
 import { ManagerUsers } from './manager/ManagerUsers';
 import { ManagerAudit } from './manager/ManagerAudit';
+import { ManagerChats } from './manager/ManagerChats';
 
 /**
  * Приложение №2 — интерфейс руководителя.
@@ -32,11 +34,12 @@ import { ManagerAudit } from './manager/ManagerAudit';
  * прогнозов — на сервере таких маршрутов не существует.
  */
 
-type Tab = 'invites' | 'users' | 'audit';
+type Tab = 'invites' | 'users' | 'chats' | 'audit';
 
 const TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
   { id: 'invites', label: 'Инвайты', icon: <Ticket className="w-3.5 h-3.5" /> },
   { id: 'users', label: 'Участники', icon: <Users className="w-3.5 h-3.5" /> },
+  { id: 'chats', label: 'Чат', icon: <MessageSquare className="w-3.5 h-3.5" /> },
   { id: 'audit', label: 'Аудит', icon: <ScrollText className="w-3.5 h-3.5" /> },
 ];
 
@@ -224,6 +227,7 @@ export const ManagerApp: React.FC = () => {
       <main className="p-4 max-w-md w-full mx-auto">
         {tab === 'invites' && <ManagerInvites onAuthLost={handleAuthLost} />}
         {tab === 'users' && <ManagerUsers onAuthLost={handleAuthLost} />}
+        {tab === 'chats' && <ManagerChats onAuthLost={handleAuthLost} />}
         {tab === 'audit' && <ManagerAudit onAuthLost={handleAuthLost} />}
 
         <a

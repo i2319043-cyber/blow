@@ -309,7 +309,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.20.1';
+const APP_VERSION = process.env.APP_VERSION || '3.20.2';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -1529,6 +1529,41 @@ app.post('/api/v1/manager/invites/:code/revoke', requireManagerAuth, (req, res) 
   }
   store.appendAudit('mgr-001', 'Руководитель проекта', 'INVITE_REVOKED', '', `Отозван инвайт ${code}`);
   res.json({ invite: { ...revoked, status: inviteStatus(revoked) } });
+});
+
+/**
+ * Переписка с конкретным участником (v3.20.2, Приложение №2).
+ *
+ * GET отдаёт всю ветку, но НЕ помечает прочитанным: экран может обновляться в
+ * фоне (после WS-события), и «прочитано» должно означать «руководитель открыл
+ * диалог», а не «клиент дёрнул API». Для этого отдельный POST .../read.
+ */
+app.get('/api/v1/manager/chats/:userId/messages', requireManagerAuth, (req, res) => {
+  const targetUserId = String(req.params.userId);
+  if (!store.getUser(targetUserId)) {
+    res.status(404).json({ error: 'USER_NOT_FOUND' });
+    return;
+  }
+  res.json({ messages: store.getChatMessages(targetUserId) });
+});
+
+/** Отметка «прочитано» руководителем — и уведомление пользователю по WS. */
+app.post('/api/v1/manager/chats/:userId/read', requireManagerAuth, (req, res) => {
+  const targetUserId = String(req.params.userId);
+  if (!store.getUser(targetUserId)) {
+    res.status(404).json({ error: 'USER_NOT_FOUND' });
+    return;
+  }
+  const updated = store.markChatRead(targetUserId, 'MANAGER');
+  if (updated > 0) {
+    broadcastToUser(targetUserId, {
+      ch: 'chat:thread',
+      event: 'MESSAGES_READ',
+      readerRole: 'MANAGER',
+      threadUserId: targetUserId,
+    });
+  }
+  res.json({ updated });
 });
 
 app.get('/api/v1/manager/chats', requireManagerAuth, (_req, res) => {

@@ -4,6 +4,7 @@ import {
   ChatAttachment,
   ChatMessage,
   ManagerInvite,
+  ManagerChatThread,
   ManagerUserOverview,
   ManagerUserSummary,
   PushConfigResponse,
@@ -649,6 +650,34 @@ export const api = {
     });
   },
 
+  // ---------- Чат руководителя (Приложение №2, v3.20) ----------
+
+  managerChatThreads: async () => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ threads: ManagerChatThread[]; totalUnread: number }>('/api/v1/manager/chats', {
+      headers: { 'x-session-token': token },
+    });
+  },
+
+  managerChatMessages: async (userId: string) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ messages: ChatMessage[] }>(
+      `/api/v1/manager/chats/${encodeURIComponent(userId)}/messages`,
+      { headers: { 'x-session-token': token } },
+    );
+  },
+
+  managerMarkChatRead: async (userId: string) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ updated: number }>(
+      `/api/v1/manager/chats/${encodeURIComponent(userId)}/read`,
+      { method: 'POST', headers: { 'x-session-token': token } },
+    );
+  },
+
   // ---------- Инвайты (Приложение №2, v3.19) ----------
 
   managerInvites: async () => {
@@ -753,6 +782,18 @@ export const api = {
     );
   },
 };
+
+/**
+ * WS-адрес для Приложения №2. Токен руководителя (role=MANAGER, mfa=true) даёт
+ * на сервере право получать события всех веток — именно так приходит
+ * MESSAGE_NEW, пока диалог открыт или закрыт.
+ */
+export async function createManagerWebSocketUrl(): Promise<string | null> {
+  const token = await ensureManagerToken();
+  if (!token) return null;
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+}
 
 export function createWebSocketUrl(userId: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
