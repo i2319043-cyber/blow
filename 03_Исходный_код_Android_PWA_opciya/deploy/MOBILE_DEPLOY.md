@@ -1,0 +1,200 @@
+# Выкатка «Опции» на VPS с телефона (v3.21)
+
+Компьютер не нужен: всё делается из браузера телефона и приложения-терминала.
+Рассчитано на VPS за 5–10 $/мес (2 vCPU / 2–4 ГБ, Ubuntu 22.04 или 24.04)
+и свой домен. Туннели не используются: публичный IP, HTTPS на 443 через Caddy,
+WSS на том же домене.
+
+---
+
+## Что понадобится
+
+| Что | Зачем | Где взять |
+|---|---|---|
+| VPS с публичным IPv4 | сервер | Hetzner, Timeweb, Aeza, VDSina и т. п. (браузер телефона) |
+| Домен | HTTPS, установка PWA, push | регистратор (REG.RU, Namecheap…) |
+| E-mail | Let's Encrypt + `VAPID_SUBJECT` | любой существующий |
+| Терминал на телефоне | SSH к серверу | Termux (F-Droid) или веб-консоль провайдера |
+
+Приватный репозиторий для выкатки по HTTPS-ссылке не подойдёт без токена:
+либо сделайте репозиторий публичным, либо клонируйте вручную (см. «Если
+репозиторий приватный»).
+
+---
+
+## Шаг 1. DNS
+
+В панели регистратора добавьте A-запись:
+
+```
+opciya.ваш-домен.ru.   A   <публичный IPv4 вашего VPS>   TTL 300
+```
+
+Проверка (в Termux): `nslookup opciya.ваш-домен.ru` — должен вернуться IP сервера.
+Без этого Caddy не выпустит сертификат, и первая же проверка это покажет.
+
+---
+
+## Шаг 2. Доступ к серверу с телефона
+
+**Вариант A — Termux (удобнее):**
+
+```bash
+pkg update -y && pkg install -y openssh
+ssh root@<IP-сервера>          # пароль из письма провайдера
+```
+
+**Вариант B — веб-консоль провайдера:** в панели VPS есть «Console»/«VNC» —
+открывается терминал прямо в браузере, SSH не нужен.
+
+После первого входа смените пароль root: `passwd`.
+
+---
+
+## Шаг 3. Одна команда
+
+```bash
+apt-get update -qq && apt-get install -y -qq curl
+curl -fsSL https://raw.githubusercontent.com/i2319043-cyber/blow/arena/33607532-blow/03_Исходный_код_Android_PWA_opciya/deploy/bootstrap.sh \
+  | bash -s -- --domain opciya.ваш-домен.ru --email вы@example.com --branch arena/33607532-blow
+```
+
+После слияния в `main` ветку можно не указывать — по умолчанию берётся `main`.
+
+Что делает скрипт (8 шагов, ~3–5 минут):
+
+1. проверяет ОС, DNS и занятость портов 80/443;
+2. ставит Docker и git (или Node 22 + Caddy в режиме `--mode systemd`);
+3. клонирует репозиторий в `/opt/opciya`;
+4. создаёт `deploy/.env`: `SESSION_SECRET` (64 hex), пару VAPID для push,
+   логин/пароль руководителя (scrypt-хеш) и TOTP-секрет;
+5. подставляет домен в `deploy/Caddyfile`;
+6. собирает образ и поднимает `api` + `caddy`, ждёт готовности;
+7. ставит ежедневный бэкап в 03:30 (7 последних снимков);
+8. печатает адреса и **одноразовый пароль руководителя**.
+
+Пример вывода:
+
+```
+  Приложение:  https://opciya.ваш-домен.ru
+  Панель №2:   https://opciya.ваш-домен.ru/manager
+  Проверка:    curl -fsS https://opciya.ваш-домен.ru/api/v1/health
+
+  Вход руководителя (сохраните, показывается один раз):
+    логин:    boss
+    пароль:   Xk7f2Qm9pLr4
+    TOTP:     секрет в .../deploy/.env (MANAGER_TOTP_SECRET)
+```
+
+**Сразу сохраните пароль** в менеджер паролей: повторно скрипт его не покажет
+(в `.env` лежит только хеш).
+
+---
+
+## Шаг 4. Аутентификатор
+
+В `deploy/.env` найдите `MANAGER_TOTP_SECRET` (32 символа A–Z, 2–7):
+
+```bash
+grep MANAGER_TOTP_SECRET /opt/opciya/03_Исходный_код_Android_PWA_opciya/deploy/.env
+```
+
+Добавьте его в Google Authenticator / Aegis / 1Password вручную:
+issuer `Опция`, аккаунт `boss`, тип «по времени», 6 цифр, 30 секунд.
+
+Если TOTP не нужен — удалите строку `MANAGER_TOTP_SECRET` из `.env` и
+перезапустите: `docker compose -f deploy/docker-compose.yml up -d`.
+
+---
+
+## Шаг 5. Проверка с телефона
+
+1. `https://opciya.ваш-домен.ru` — открывается приложение, котировки идут.
+2. `https://opciya.ваш-домен.ru/manager` — вход руководителя (логин, пароль, код).
+3. Вкладка «Инвайты» → создать 1 код → скопировать.
+4. Выйти, открыть приложение, «Регистрация по инвайту» → логин, пароль, код.
+5. Кабинет → «Push на это устройство» → «Проверить уведомление» (Chrome на
+   Android, добавьте приложение на главный экран).
+6. `curl -fsS https://opciya.ваш-домен.ru/api/v1/health` — `"ok":true`,
+   `"storage":"sqlite"`, `"push":{"enabled":true}`.
+
+---
+
+## Обслуживание
+
+```bash
+SRC=/opt/opciya/03_Исходный_код_Android_PWA_opciya
+cd $SRC
+
+# обновление после git push
+git fetch --depth=1 origin main && git checkout -q FETCH_HEAD
+docker compose -f deploy/docker-compose.yml up -d --build
+
+# логи (последние 100 строк)
+docker compose -f deploy/docker-compose.yml logs --tail=100 api
+
+# состояние
+docker compose -f deploy/docker-compose.yml ps
+curl -fsS https://<домен>/api/v1/ready
+
+# ручной бэкап (снимок внутри контейнера, поэтому том виден корректно)
+docker compose -f deploy/docker-compose.yml run --rm backup
+ls -lh /var/backups/opciya
+
+# восстановление
+docker compose -f deploy/docker-compose.yml stop api
+gunzip -c /var/backups/opciya/store-<дата>.sqlite.gz > /tmp/store.sqlite
+docker run --rm -v opciya_opciya-data:/data -v /tmp:/src alpine \
+  cp /src/store.sqlite /data/store.sqlite
+docker compose -f deploy/docker-compose.yml start api
+```
+
+Имя тома: `docker volume ls | grep opciya` (обычно `opciya_opciya-data`).
+
+---
+
+## Если репозиторий приватный
+
+Автоматический клон по HTTPS не сработает. Два пути:
+
+- **Deploy key**: `ssh-keygen -t ed25519 -C opciya-vps` на сервере → публичную
+  часть добавить в GitHub → Settings → Deploy keys (read-only), затем
+  `git clone git@github.com:i2319043-cyber/blow.git /opt/opciya` и запустить
+  `bash /opt/opciya/03_Исходный_код_Android_PWA_opciya/deploy/bootstrap.sh --domain … --email …`.
+- **Архив**: скачать `opciya-<версия>.tar.gz` из GitHub Releases (workflow
+  «Release bundle»), загрузить на сервер `scp` и распаковать в `/opt/opciya`.
+
+---
+
+## Режим без Docker
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/…/deploy/bootstrap.sh \
+  | bash -s -- --mode systemd --domain opciya.ваш-домен.ru --email вы@example.com
+```
+
+Ставит Node 22, собирает на хосте, настраивает systemd-юнит `opciya`,
+Caddy из пакетов, файл окружения `/etc/opciya.env`, данные — в `/var/lib/opciya`.
+
+---
+
+## Если что-то не так
+
+| Симптом | Причина и что делать |
+|---|---|
+| `curl: (7) Failed to connect` | Caddy ещё выпускает сертификат (до 2 минут) или порт 443 закрыт файрволом: `ufw allow 80,443/tcp` |
+| В логе Caddy `no such host` | A-запись не создана или DNS ещё не разошёлся (`nslookup`) |
+| `address already in use` на 80/443 | занято nginx/apache: `systemctl disable --now nginx apache2` |
+| `too many certificates` в логе Caddy | исчерпан лимит Let's Encrypt на домен: подождите сутки или используйте другой поддомен |
+| `502` от Caddy | контейнер `api` упал: `docker compose logs api`; чаще всего неверный `MANAGER_PASSWORD_HASH` или короткий `SESSION_SECRET` |
+| Не приходит код в аутентификатор | время на сервере и телефоне должно совпадать: `timedatectl` |
+| Push не включается | нужен HTTPS и браузер Chrome; в APK push нет по определению |
+
+---
+
+## Что не делает скрипт (осознанно)
+
+- не настраивает файрвол и fail2ban — это политика провайдера/владельца;
+- не включает mTLS для `/api/v1/manager/*` — инструкция в `deploy/Caddyfile`
+  (раскомментировать после генерации клиентских сертификатов);
+- не переносит данные со стенда — перенос описан через `backup.mjs` и том.

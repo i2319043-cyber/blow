@@ -29,6 +29,8 @@ COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY src ./src
 COPY public ./public
+# deploy/backup.mjs нужен сервису `backup` из docker-compose (см. deploy/README.md)
+COPY deploy ./deploy
 
 # Данные (SQLite) живут в томе: образ можно пересобирать без потери истории
 VOLUME ["/data"]

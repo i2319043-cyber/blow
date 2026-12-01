@@ -71,6 +71,26 @@ services:
         max-size: '20m'
         max-file: '5'
 
+  # Разовый бэкап: `docker compose -f deploy/docker-compose.yml run --rm backup`
+  # Профиль tools — при обычном `up -d` контейнер не запускается.
+  backup:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: opciya:latest
+    profiles: ['tools']
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      NODE_ENV: production
+    volumes:
+      - opciya-data:/data
+      # Куда складывать снимки: каталог на хосте
+      - /var/backups/opciya:/backups
+    command: ['node', 'deploy/backup.mjs', '/data/store.sqlite', '/backups']
+    restart: 'no'
+
 volumes:
   opciya-data:
   caddy-data:

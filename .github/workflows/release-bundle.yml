@@ -1,0 +1,94 @@
+# Release bundle «Опции»: архив исходников для выкатки на VPS без git (v3.21).
+#
+# Зачем: путь с телефона может быть без SSH-доступа к GitHub (приватный
+# репозиторий, deploy key не настроен). Тогда архив скачивается из Releases
+# и распаковывается на сервере, а дальше работает обычный bootstrap.sh.
+#
+# Запуск:
+#   • тег вида v3.21.0 → архив прикрепляется к GitHub Release;
+#   • ручной запуск (Actions → Release bundle → Run workflow) → только артефакт.
+name: Release bundle
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия для имени архива (например 3.21.0)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    name: source bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: 03_Исходный_код_Android_PWA_opciya
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 03_Исходный_код_Android_PWA_opciya/package-lock.json
+
+      - name: Установка и сборка
+        run: |
+          npm ci
+          npm run build
+
+      - name: Версия
+        id: ver
+        run: |
+          set -euo pipefail
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Версия архива: $VERSION"
+
+      - name: Собрать архив
+        run: |
+          set -euo pipefail
+          NAME="opciya-${{ steps.ver.outputs.version }}"
+          mkdir -p "/tmp/$NAME"
+          # Кладём всё, что нужно для сборки на сервере: dist уже собран,
+          # node_modules исключён (ставится на месте).
+          tar -czf "/tmp/$NAME.tar.gz" \
+            --exclude=node_modules \
+            --exclude=server/data \
+            --exclude=tests \
+            --exclude=.env \
+            package.json package-lock.json tsconfig.json vite.config.ts vitest.config.ts \
+            index.html Dockerfile capacitor.config.ts \
+            server src public dist deploy scripts \
+            ANDROID_APK.md docs
+          ls -lh "/tmp/$NAME.tar.gz"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: /tmp/${{ env.NAME }}.tar.gz
+          retention-days: 30
+
+      - name: Прикрепить к релизу (только на теге)
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
+            && gh release upload "${GITHUB_REF_NAME}" "/tmp/${NAME}.tar.gz" --clobber \
+            || gh release create "${GITHUB_REF_NAME}" "/tmp/${NAME}.tar.gz" --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
