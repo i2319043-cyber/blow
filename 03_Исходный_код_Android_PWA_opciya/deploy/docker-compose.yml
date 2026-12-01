@@ -107,6 +107,52 @@ services:
         max-size: '10m'
         max-file: '3'
 
+  prometheus:
+    # Мониторинг «Опции» (v3.29): скрейп /metrics внутри docker-сети, поэтому
+    # публиковать метрики в интернет не нужно. Алерты — в alerts.yml.
+    image: prom/prometheus:v2.55.1
+    profiles: ['monitoring']
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - opciya-prometheus:/prometheus
+    expose:
+      - '9090'
+    # Открывать наружу не обязательно: смотреть графики можно через ssh-туннель
+    # ssh -L 9090:127.0.0.1:9090 user@сервер
+    ports:
+      - '127.0.0.1:9090:9090'
+    depends_on:
+      - api
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  uptime-kuma:
+    # «Сервер жив?» простыми словами и с уведомлением в Telegram.
+    # Настройка один раз в браузере: монитор HTTP на https://<домен>/status
+    # с ключевым словом «работает» — или на /api/v1/health с JSON-проверкой.
+    image: louislam/uptime-kuma:1
+    profiles: ['monitoring']
+    restart: unless-stopped
+    volumes:
+      - opciya-uptime:/app/data
+    ports:
+      - '127.0.0.1:3002:3001'
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -150,6 +196,8 @@ services:
     restart: 'no'
 
 volumes:
+  opciya-prometheus:
+  opciya-uptime:
   opciya-data:
   opciya-pg:
   caddy-data:

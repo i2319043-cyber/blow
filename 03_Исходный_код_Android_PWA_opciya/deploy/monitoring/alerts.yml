@@ -1,0 +1,100 @@
+# Правила алертов «Опции» (v3.29).
+#
+# Принцип: алерт должен означать «человеку надо что-то сделать», а не «метрика
+# изменилась». Поэтому каждое правило отвечает на вопрос «что сломается у
+# пользователя, если не вмешаться»:
+#   • OpciyaDown        — приложение не отвечает вообще;
+#   • OpciyaHttp5xx     — ошибки сервера на живом трафике;
+#   • OpciyaFeedStale   — котировки не идут, прогнозы отклоняются (FEED_STALE);
+#   • OpciyaBusDegraded — инстансов больше одного, а шина осталась локальной:
+#                         чат и сигналы перестали доходить между ними;
+#   • OpciyaMemoryHigh  — процесс близок к пределу памяти контейнера;
+#   • OpciyaTlsExpiring — сертификат истекает (нужен blackbox, см. prometheus.yml).
+#
+# Выходные: FX и металлы закрыты с Пт 22:00 до Вс 22:00 UTC, поэтому
+# OpciyaFeedStale в это время — норма. Правило смотрит 30 минут, но в выходные
+# его лучше заглушить (Alertmanager silence) или не считать тревогой.
+
+groups:
+  - name: opciya-availability
+    rules:
+      - alert: OpciyaDown
+        expr: up{job="opciya"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'API «Опции» не отвечает'
+          description: 'Скрейп /metrics не проходит 2 минуты. Что проверить: docker compose ps, логи api, /ready, диск.'
+
+      - alert: OpciyaHttp5xx
+        expr: |
+          (
+            sum(rate(opciya_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(opciya_http_requests_total[5m])), 0.001)
+          ) > 0.02
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Более 2 % запросов завершаются ошибкой 5xx'
+          description: 'Смотрите логи api и /status: там состояние хранилища и журнала. Часто причина — недоступная база.'
+
+      - alert: OpciyaMemoryHigh
+        expr: opciya_process_heap_bytes > 900 * 1024 * 1024
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Heap процесса выше 900 МБ'
+          description: 'Проверьте рост heap при стабильной нагрузке (утечка) и лимит памяти контейнера.'
+
+  - name: opciya-data
+    rules:
+      - alert: OpciyaFeedStale
+        expr: opciya_feed_stale == 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Котировки не обновляются'
+          description: 'Прогнозы будут отклоняться с FEED_STALE. В выходные это норма; в будни проверьте сеть, ключи источников и /status.'
+
+      - alert: OpciyaBusDegraded
+        expr: opciya_bus_redis == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Шина событий локальная'
+          description: 'Если инстансов больше одного — чат и сигналы не доходят до соединений на других инстансах. Проверьте REDIS_URL и /status.'
+
+      - alert: OpciyaNoUsers
+        expr: opciya_users_total == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'В хранилище нет ни одного пользователя'
+          description: 'После перезапуска это может означать, что приложение поднялось с пустым каталогом данных (не тот DATA_DIR или том).'
+
+  - name: opciya-tls
+    rules:
+      - alert: OpciyaTlsExpiring
+        expr: (probe_ssl_earliest_cert_expiry - time()) < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Сертификат HTTPS истекает через {{ $value | humanizeDuration }}'
+          description: 'Автопродление сломано. Быстрая проверка: node scripts/selfcheck.mjs https://<домен>.'
+
+      - alert: OpciyaCertificateExpired
+        expr: probe_ssl_earliest_cert_expiry - time() < 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Сертификат HTTPS истёк'
+          description: 'Телефоны не смогут открыть приложение. Проверьте Caddy: docker compose logs caddy.'

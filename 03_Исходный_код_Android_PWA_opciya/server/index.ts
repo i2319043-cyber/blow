@@ -28,6 +28,14 @@ import { PUSH_TOPICS, PushService, readPushConfig, type SubscriptionInput } from
 import { FcmService, readFcmConfig, type FcmNotification } from './fcm.js';
 import { rateLimit, rateLimitStats } from './rateLimit.js';
 import { EventBus, type BusMessage } from './fanout.js';
+import { metrics, metricsMiddleware } from './metrics.js';
+import {
+  headlineFor,
+  overallStatus,
+  renderStatusPage,
+  type StatusCheck,
+  type StatusModel,
+} from './statusPage.js';
 import { formatIssues, hasErrors, readConfig, validateConfig } from './config.js';
 import { accessLog } from './accessLog.js';
 import { readDemoManagerCode, readManagerCredentials, verifyManagerLogin } from './managerAuth.js';
@@ -367,9 +375,261 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.28.0';
+const APP_VERSION = process.env.APP_VERSION || '3.29.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
+
+/**
+ * Метрики (v3.29): счётчики запросов и длительностей.
+ *
+ * Ставится до маршрутов, чтобы учитывались все, включая 404. Сам `/metrics`,
+ * `/status` и `/health` из счётчиков исключены внутри middleware — иначе
+ * скрейп Prometheus засорял бы график запросов.
+ */
+app.use(metricsMiddleware());
+
+/**
+ * Доступ к служебным экранам.
+ *
+ * По умолчанию открыты, как и `/health`: в них нет ни секретов, ни имён
+ * пользователей, а владельцу важно открыть их с телефона по одной ссылке.
+ * Если закрыть всё же нужно — `STATUS_TOKEN` (страница) и `METRICS_TOKEN`
+ * (метрики) в окружении; принимается `?token=` и `Authorization: Bearer`.
+ */
+function serviceAccessAllowed(req: express.Request, token: string | undefined): boolean {
+  if (!token) return true;
+  const fromHeader = req.header('authorization');
+  const bearer = fromHeader?.toLowerCase().startsWith('bearer ') ? fromHeader.slice(7).trim() : undefined;
+  const query = typeof req.query.token === 'string' ? req.query.token : undefined;
+  const header = req.header('x-status-token') ?? undefined;
+  return [bearer, query, header].some((candidate) => candidate && candidate === token);
+}
+
+/**
+ * Сбор модели статуса: те же проверки, что в `scripts/selfcheck.mjs`, но
+ * изнутри процесса — без TLS (его видит только клиент) и без прав доступа.
+ */
+async function collectStatus(): Promise<StatusModel> {
+  const checks: StatusCheck[] = [];
+  const add = (check: StatusCheck) => checks.push(check);
+
+  const storageWritable = await store.pingStorage();
+  const storage = store.storageInfo();
+  add({
+    id: 'storage',
+    title: 'Хранилище',
+    status: storageWritable ? 'ok' : 'fail',
+    detail: `${storage.backend}${'target' in storage && storage.target ? ` · ${storage.target}` : ''} — ${
+      storageWritable ? 'доступно на запись' : 'недоступно на запись'
+    }`,
+    hint: storageWritable ? undefined : 'Проверьте диск и права на каталог данных (или соединение с PostgreSQL).',
+  });
+
+  add({
+    id: 'shutdown',
+    title: 'Готовность принимать трафик',
+    status: serverShuttingDown ? 'warn' : 'ok',
+    detail: serverShuttingDown ? 'идёт остановка: /ready отвечает 503' : '/ready отвечает 200, инстанс принимает запросы',
+  });
+
+  const system = getSystemStatus();
+  const tickAgeSec = Math.round((system.lastTickAgeMs || 0) / 1000);
+  const staleAfterMs = system.tickStaleAfterMs ?? TICK_STALE_AFTER_MS;
+  const staleAfterSec = Math.round(staleAfterMs / 1000);
+  const stale = (system.lastTickAgeMs || 0) > staleAfterMs && !system.forceStale;
+  add({
+    id: 'feed',
+    title: 'Котировки',
+    status: stale ? 'warn' : 'ok',
+    detail: `${system.feedMode}${system.krakenConnected ? ' · kraken подключён' : ' · kraken недоступен'}${
+      system.forceStale ? ' · принудительно устаревшие (стенд)' : ''
+    } · последний тик ${tickAgeSec} с назад (порог ${staleAfterSec} с)`,
+    hint: stale
+      ? 'В выходные FX и металлы закрыты с Пт 22:00 до Вс 22:00 UTC — это норма. В будни проверьте сеть и ключи источников.'
+      : undefined,
+  });
+
+  const bus = eventBus.stats;
+  add({
+    id: 'bus',
+    title: 'События между инстансами',
+    status: 'ok',
+    detail:
+      bus.mode === 'redis'
+        ? `redis · опубликовано ${bus.published}, принято ${bus.received}, отброшено ${bus.dropped}`
+        : 'локальная шина (инстанс один) — так и должно быть',
+  });
+
+  const rate = rateLimitStats();
+  add({
+    id: 'ratelimit',
+    title: 'Лимиты запросов',
+    status: 'ok',
+    detail: `${rate.backend === 'redis' ? 'общие для всех инстансов (redis)' : 'локальные (memory)'}, активных окон ${rate.buckets}`,
+  });
+
+  add({
+    id: 'push',
+    title: 'Уведомления',
+    status: pushService.enabled ? (pushService.ephemeral ? 'warn' : 'ok') : 'warn',
+    detail: [
+      pushService.enabled
+        ? pushService.ephemeral
+          ? 'Web Push включён на временных VAPID-ключах'
+          : 'Web Push включён'
+        : 'Web Push выключен',
+      fcmService.enabled ? `FCM включён (${fcmService.projectId})` : 'FCM выключен',
+    ].join(' · '),
+    hint: pushService.enabled && !pushService.ephemeral && fcmService.enabled
+      ? undefined
+      : 'VAPID-ключи: npm run push:vapid. FCM: сервисный аккаунт Firebase (см. deploy/MOBILE_DEPLOY.md).',
+  });
+
+  add({
+    id: 'auth',
+    title: 'Вход руководителя',
+    status: CONFIG.managerAuth === 'credentials' ? 'ok' : 'warn',
+    detail:
+      CONFIG.managerAuth === 'credentials'
+        ? 'логин + пароль + TOTP'
+        : CONFIG.managerAuth === 'demo'
+          ? 'демо-код (только для стенда)'
+          : 'выключен',
+    hint: CONFIG.managerAuth === 'credentials' ? undefined : 'Сгенерируйте доступ: npm run manager:credentials.',
+  });
+
+  const keyring = sessionKeyring();
+  add({
+    id: 'keys',
+    title: 'Ключ подписи сессий',
+    status: keyring.previousKids.length > 3 ? 'warn' : 'ok',
+    detail: `текущий ${keyring.kid}, принимается предыдущих: ${keyring.previousKids.length}`,
+    hint: keyring.previousKids.length > 3 ? 'Держите не больше трёх: старые пора отозвать.' : undefined,
+  });
+
+  // Журнал: сумма дельт должна совпадать с последним balance_after у каждого
+  // пользователя. O(записей), но выполняется только при открытии страницы.
+  const users = store.getUsers();
+  let ledgerRows = 0;
+  let ledgerMismatches = 0;
+  let ledgerSum = 0;
+  for (const user of users) {
+    const entries = store.getLedger(user.id);
+    if (entries.length === 0) continue;
+    ledgerRows += entries.length;
+    let sum = 0;
+    for (const entry of entries) sum += entry.delta;
+    ledgerSum += sum;
+    const last = entries.reduce((a, b) => (a.id > b.id ? a : b));
+    if (Math.abs(last.balanceAfter - Math.round(sum * 100) / 100) > 0.011) ledgerMismatches += 1;
+  }
+  add({
+    id: 'ledger',
+    title: 'Журнал операций',
+    status: ledgerMismatches > 0 ? 'fail' : 'ok',
+    detail: `${ledgerRows} записей, сумма ${Math.round(ledgerSum * 100) / 100} б.${
+      ledgerMismatches > 0 ? `, расхождений: ${ledgerMismatches}` : ' · цепочка сходится'
+    }`,
+    hint: ledgerMismatches > 0 ? 'Не пишите в базу вручную. Сверьтесь с резервной копией: scripts/restore-drill.mjs.' : undefined,
+  });
+
+  const openForecasts = store.getOpenForecasts().length;
+  add({
+    id: 'data',
+    title: 'Данные',
+    status: 'ok',
+    detail: `пользователей ${users.length}, открытых прогнозов ${openForecasts}, WebSocket-соединений ${wsClients.size}`,
+  });
+
+  const memory = process.memoryUsage();
+  const heapMb = Math.round(memory.heapUsed / 1024 / 1024);
+  add({
+    id: 'memory',
+    title: 'Память процесса',
+    status: heapMb > 900 ? 'warn' : 'ok',
+    detail: `heap ${heapMb} МБ, rss ${Math.round(memory.rss / 1024 / 1024)} МБ`,
+    hint: heapMb > 900 ? 'Проверьте утечку: рост heap при стабильной нагрузке — повод к перезапуску и разбору.' : undefined,
+  });
+
+  const overall = overallStatus(checks);
+  return {
+    app: 'Опция',
+    version: APP_VERSION,
+    commit: APP_COMMIT,
+    node: process.version,
+    uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
+    generatedAt: Date.now(),
+    overall,
+    checks,
+    headline: headlineFor(checks, overall),
+  };
+}
+
+/** Страница статуса для человека: открывается с телефона, без консоли. */
+app.get('/status', async (req, res) => {
+  if (!serviceAccessAllowed(req, process.env.STATUS_TOKEN)) {
+    res.status(401).type('text/html').send('<h1>401</h1><p>Нужен STATUS_TOKEN: добавьте ?token=… к адресу.</p>');
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send(renderStatusPage(await collectStatus()));
+});
+
+/** То же в JSON: страница сама себя обновляет этим адресом, плюс удобно мониторингу. */
+app.get('/status.json', async (req, res) => {
+  if (!serviceAccessAllowed(req, process.env.STATUS_TOKEN)) {
+    res.status(401).json({ error: 'STATUS_TOKEN_REQUIRED' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await collectStatus());
+});
+
+/**
+ * Метрики для Prometheus. Гейджи считаются в момент скрейпа: uptime, память,
+ * число соединений, состояние шины и лимитов. Счётчики HTTP копятся middleware.
+ */
+app.get('/metrics', (req, res) => {
+  if (!serviceAccessAllowed(req, process.env.METRICS_TOKEN)) {
+    res.status(401).type('text/plain').send('# метрики закрыты: нужен METRICS_TOKEN\n');
+    return;
+  }
+  const memory = process.memoryUsage();
+  const bus = eventBus.stats;
+  const rate = rateLimitStats();
+  const system = getSystemStatus();
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('text/plain; version=0.0.4; charset=utf-8').send(
+    metrics.render([
+      { name: 'opciya_up', help: '1 — процесс жив и отвечает', value: 1 },
+      {
+        name: 'opciya_build_info',
+        help: 'Версия, сборка и версия Node (всегда 1)',
+        value: 1,
+        labels: { version: APP_VERSION, commit: APP_COMMIT, node: process.version },
+      },
+      { name: 'opciya_uptime_seconds', help: 'Время работы процесса, секунды', value: () => Math.round((Date.now() - STARTED_AT) / 1000) },
+      { name: 'opciya_ws_clients', help: 'Открытых WebSocket-соединений', value: () => wsClients.size },
+      { name: 'opciya_users_total', help: 'Пользователей в хранилище', value: () => store.getUsers().length },
+      { name: 'opciya_forecasts_open', help: 'Открытых прогнозов', value: () => store.getOpenForecasts().length },
+      { name: 'opciya_bus_published_total', help: 'Событий опубликовано в шину', value: () => bus.published },
+      { name: 'opciya_bus_received_total', help: 'Событий получено из шины', value: () => bus.received },
+      { name: 'opciya_bus_dropped_total', help: 'Событий отброшено (своё эхо и мусор)', value: () => bus.dropped },
+      { name: 'opciya_bus_redis', help: '1 — шина на Redis, 0 — локальная', value: () => (bus.mode === 'redis' ? 1 : 0) },
+      { name: 'opciya_rate_limit_redis', help: '1 — лимиты общие (Redis), 0 — локальные', value: () => (rate.backend === 'redis' ? 1 : 0) },
+      { name: 'opciya_rate_limit_buckets', help: 'Активных окон лимитера', value: () => rate.buckets },
+      { name: 'opciya_tick_age_seconds', help: 'Возраст последней котировки, секунды', value: () => Math.round((system.lastTickAgeMs || 0) / 1000) },
+      {
+        name: 'opciya_feed_stale',
+        help: '1 — данные фида устарели, 0 — свежие',
+        value: () => ((system.lastTickAgeMs || 0) > (system.tickStaleAfterMs ?? TICK_STALE_AFTER_MS) ? 1 : 0),
+      },
+      { name: 'opciya_process_heap_bytes', help: 'Использовано heap, байты', value: () => memory.heapUsed },
+      { name: 'opciya_process_rss_bytes', help: 'RSS процесса, байты', value: () => memory.rss },
+      { name: 'opciya_process_memory_external_bytes', help: 'Память вне heap (буферы), байты', value: () => memory.external },
+    ]),
+  );
+});
 
 app.get('/api/v1/health', (_req, res) => {
   res.json({

@@ -19,6 +19,16 @@ export default defineConfig({
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
       },
+      // Служебные экраны (v3.29) живут на API-сервере, а не в SPA: без этих
+      // строк Vite отдал бы на /status индексную страницу приложения.
+      '/status': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
+      '/metrics': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
       '/ws': {
         target: 'ws://127.0.0.1:3001',
         ws: true,

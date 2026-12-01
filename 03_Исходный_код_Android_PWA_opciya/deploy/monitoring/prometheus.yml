@@ -1,0 +1,56 @@
+# Prometheus для «Опции» (v3.29).
+#
+# Запуск (из каталога с docker-compose.yml):
+#   docker compose --profile monitoring up -d prometheus
+#   открыть http://<сервер>:9090  → Status → Targets: job "opciya" должен быть UP
+#
+# Почему скрейп изнутри docker-сети, а не снаружи: адрес `api:3001` не требует
+# публиковать /metrics в интернет. Если метрики закрыты токеном (METRICS_TOKEN),
+# раскомментируйте bearer_token_file и положите токен в файл (права 600).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    env: production
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+      # Alertmanager не обязателен: правила видны в Prometheus → Alerts.
+      # Если он появится, впишите адрес сюда, например ['alertmanager:9093'].
+
+scrape_configs:
+  - job_name: opciya
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['api:3001']
+    # bearer_token_file: /etc/prometheus/metrics-token
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: opciya-api
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # Проверка HTTPS и срока сертификата (нужен blackbox-exporter).
+  # Без него alert TlsCertExpiringSoon молчит, а срок проверяет scripts/selfcheck.mjs.
+  #
+  #  - job_name: blackbox-tls
+  #    metrics_path: /probe
+  #    params:
+  #      module: [http_2xx]
+  #    static_configs:
+  #      - targets: ['https://опция.рф']
+  #    relabel_configs:
+  #      - source_labels: [__address__]
+  #        target_label: __param_target
+  #      - source_labels: [__param_target]
+  #        target_label: instance
+  #      - target_label: __address__
+  #        replacement: blackbox-exporter:9115

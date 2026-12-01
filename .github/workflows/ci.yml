@@ -96,6 +96,9 @@ jobs:
           node deploy/backup.mjs "$DATA_DIR/store.sqlite" "$BACKUP_DIR"
           node scripts/restore-drill.mjs --backup-dir "$BACKUP_DIR" --live "$DATA_DIR/store.sqlite" | tee restore-drill.log
           node scripts/selfcheck.mjs http://127.0.0.1:3120 --backup-dir "$BACKUP_DIR" | tee selfcheck.log
+          # Служебные экраны (v3.29): статус по-человечески и метрики Prometheus.
+          curl -fsS http://127.0.0.1:3120/status | grep -q 'ОПЦИЯ'
+          curl -fsS http://127.0.0.1:3120/metrics | grep -q '^opciya_up 1$'
           kill "$pid" 2>/dev/null || true
           wait "$pid" 2>/dev/null || true
         env:

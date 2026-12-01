@@ -325,6 +325,34 @@ async function checkStatic() {
   }
 }
 
+/* --------------------------- служебные экраны ----------------------------- */
+
+/**
+ * `/status` и `/metrics` (v3.29). Проверяются как обычные страницы: если
+ * кто-то закрыл их токеном, это не провал — но знать об этом надо, потому что
+ * Prometheus и внешний монитор тогда молча получают 401.
+ */
+async function checkServicePages() {
+  const status = await request('/status');
+  if (status.status === 200 && /ОПЦИЯ/.test(status.body)) {
+    record('служебное', 'страница /status', 'pass', `${(status.body.length / 1024).toFixed(1)} КБ`, status.ms);
+  } else if (status.status === 401) {
+    record('служебное', 'страница /status', 'warn', 'закрыта STATUS_TOKEN — откройте с ?token=…');
+  } else {
+    record('служебное', 'страница /status', 'warn', status.error || `HTTP ${status.status}`);
+  }
+
+  const metrics = await request('/metrics');
+  if (metrics.status === 200 && /^opciya_up 1$/m.test(metrics.body)) {
+    const names = (metrics.body.match(/^# TYPE (\w+)/gm) || []).length;
+    record('служебное', 'метрики /metrics', 'pass', `${names} метрик, формат Prometheus`, metrics.ms);
+  } else if (metrics.status === 401) {
+    record('служебное', 'метрики /metrics', 'warn', 'закрыты METRICS_TOKEN — Prometheus нужен bearer_token_file');
+  } else {
+    record('служебное', 'метрики /metrics', 'warn', metrics.error || `HTTP ${metrics.status}`);
+  }
+}
+
 /* -------------------------------- WebSocket -------------------------------- */
 
 /**
@@ -421,7 +449,7 @@ async function main() {
     return;
   }
 
-  await Promise.all([checkReady(), checkStatic(), checkWebSocket()]);
+  await Promise.all([checkReady(), checkStatic(), checkWebSocket(), checkServicePages()]);
   checkBackups();
 
   finish(results.filter((r) => r.status === 'fail'), started);
