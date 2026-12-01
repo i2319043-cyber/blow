@@ -83,6 +83,18 @@ describe('PgStore на PGlite', () => {
     const shrunk = await store.save(snap({ users: [user('u1')], ledger: snap().ledger }));
     expect(shrunk.deleted).toBe(1);
 
+    // Регрессия v3.25.1: jsonb переставляет ключи объекта, поэтому сравнение
+    // «как есть» давало ложные изменения и превращало запись в полную.
+    // Возвращаем состояние к полному снимку (до этого u2 удалялся)
+    await store.save(snap());
+    const straight = user('u1') as unknown as Record<string, unknown>;
+    const reversed: Record<string, unknown> = {};
+    for (const key of Object.keys(straight).reverse()) reversed[key] = straight[key];
+    const reordered = await store.save(
+      snap({ users: [reversed as unknown as UserAccount, user('u2')], ledger: snap().ledger }),
+    );
+    expect(reordered.unchanged).toBe(true);
+
     // миграция из SQLite
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opciya-pglite-'));
     const sqlitePath = path.join(dir, 'store.sqlite');

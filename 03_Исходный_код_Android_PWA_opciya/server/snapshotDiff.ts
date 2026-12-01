@@ -18,6 +18,30 @@
 import type { AdminAuditEntry, ChatMessage, Forecast, LedgerEntry, MarketSignal } from '../src/types.js';
 import type { PersistedSnapshot } from './db.js';
 
+/**
+ * Канонический JSON: ключи объектов сортируются рекурсивно.
+ *
+ * Зачем: `jsonb` в PostgreSQL меняет порядок ключей (и нормализует литералы),
+ * поэтому `JSON.stringify` одного и того же объекта до записи и после `load()`
+ * может отличаться. Без канонизации такое сравнение даёт **ложные изменения** —
+ * и запись превращается в «переписать всё», то есть в ту самую проблему, из-за
+ * которой делалась инкрементальность. Проверено на реальном PG в CI.
+ */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(sortKeys(value));
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === 'object') {
+    const source = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(source).sort()) sorted[key] = sortKeys(source[key]);
+    return sorted;
+  }
+  return value;
+}
+
 /** Теневое представление того, что уже лежит в базе. */
 export interface WrittenState {
   users: Map<string, string>;
@@ -45,16 +69,23 @@ export function emptyWrittenState(): WrittenState {
   };
 }
 
-/** Собрать состояние из снимка (после загрузки из базы или первой записи). */
-export function buildWrittenState(snapshot: PersistedSnapshot): WrittenState {
+/**
+ * Собрать состояние из снимка (после загрузки из базы или первой записи).
+ * `canonical: true` — для PostgreSQL: jsonb не сохраняет порядок ключей.
+ */
+export function buildWrittenState(
+  snapshot: PersistedSnapshot,
+  options: { canonical?: boolean } = {},
+): WrittenState {
+  const stringify = options.canonical ? canonicalJson : (value: unknown) => JSON.stringify(value);
   const state = emptyWrittenState();
-  for (const user of snapshot.users) state.users.set(user.id, JSON.stringify(user));
+  for (const user of snapshot.users) state.users.set(user.id, stringify(user));
   for (const [userId, list] of Object.entries(snapshot.sessions)) {
-    state.sessions.set(userId, JSON.stringify(list));
+    state.sessions.set(userId, stringify(list));
   }
-  for (const forecast of snapshot.forecasts) state.forecasts.set(forecast.id, JSON.stringify(forecast));
-  for (const signal of snapshot.signals) state.signals.set(signal.id, JSON.stringify(signal));
-  for (const message of snapshot.chatMessages) state.chat.set(message.id, JSON.stringify(message));
+  for (const forecast of snapshot.forecasts) state.forecasts.set(forecast.id, stringify(forecast));
+  for (const signal of snapshot.signals) state.signals.set(signal.id, stringify(signal));
+  for (const message of snapshot.chatMessages) state.chat.set(message.id, stringify(message));
   for (const entry of snapshot.ledger) state.ledger.add(entry.id);
   for (const entry of snapshot.auditLog) state.audit.add(entry.id);
 
@@ -69,7 +100,7 @@ export function buildWrittenState(snapshot: PersistedSnapshot): WrittenState {
   }
   // meta хранится одной строкой; delete из стора означает {}, поэтому
   // сравниваем именно сериализованное значение, как оно попадёт в базу
-  state.meta = JSON.stringify(snapshot.meta ?? {});
+  state.meta = stringify(snapshot.meta ?? {});
   return state;
 }
 
@@ -111,7 +142,12 @@ export interface SnapshotDiff {
  * `next` можно получить из `buildWrittenState(snapshot)` — бэкенд применяет его
  * только после успешного COMMIT.
  */
-export function diffSnapshots(prev: WrittenState, next: WrittenState, snapshot: PersistedSnapshot): SnapshotDiff {
+export function diffSnapshots(
+  prev: WrittenState,
+  next: WrittenState,
+  snapshot: PersistedSnapshot,
+  options: { canonical?: boolean } = {},
+): SnapshotDiff {
   const changedUsers: Array<[string, string]> = [];
   for (const [id, payload] of next.users) {
     if (prev.users.get(id) !== payload) changedUsers.push([id, payload]);
@@ -154,7 +190,9 @@ export function diffSnapshots(prev: WrittenState, next: WrittenState, snapshot: 
     if (prev.evicted.get(key) !== value) changedEvicted.push([key, value]);
   }
 
-  const metaValue = JSON.stringify(snapshot.meta ?? {});
+  const metaValue = options.canonical
+    ? canonicalJson(snapshot.meta ?? {})
+    : JSON.stringify(snapshot.meta ?? {});
   const diff: SnapshotDiff = {
     changedUsers,
     deletedUsers: [...prev.users.keys()].filter((id) => !next.users.has(id)),

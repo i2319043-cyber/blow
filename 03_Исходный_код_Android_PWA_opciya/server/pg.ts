@@ -23,7 +23,14 @@
 import { Pool } from 'pg';
 import type { PersistedSnapshot } from './db.js';
 import type { AdminAuditEntry, ChatMessage, Forecast, LedgerEntry, MarketSignal, UserAccount, UserSession } from '../src/types.js';
-import { buildWrittenState, diffSnapshots, emptyWrittenState, splitEvictedKey, type WrittenState } from './snapshotDiff.js';
+import {
+  buildWrittenState,
+  canonicalJson,
+  diffSnapshots,
+  emptyWrittenState,
+  splitEvictedKey,
+  type WrittenState,
+} from './snapshotDiff.js';
 
 /**
  * DDL. Генерируемые колонки — PG 12+; `jsonb` вместо `json`, чтобы сравнивать
@@ -290,9 +297,9 @@ export class PgStore {
       meta: metaRow.rows[0]?.value,
     };
 
-    this.written = buildWrittenState(snapshot);
+    this.written = buildWrittenState(snapshot, { canonical: true });
     // В базе может не быть строки meta — тогда писать её нужно
-    this.written.meta = metaRow.rows[0] ? JSON.stringify(metaRow.rows[0].value) : null;
+    this.written.meta = metaRow.rows[0] ? canonicalJson(metaRow.rows[0].value) : null;
     return snapshot;
   }
 
@@ -302,8 +309,9 @@ export class PgStore {
    */
   async save(snapshot: PersistedSnapshot): Promise<PgSaveReport> {
     const started = Date.now();
-    const next = buildWrittenState(snapshot);
-    const diff = diffSnapshots(this.written, next, snapshot);
+    // canonical: jsonb переставляет ключи, поэтому сравниваем каноническую форму
+    const next = buildWrittenState(snapshot, { canonical: true });
+    const diff = diffSnapshots(this.written, next, snapshot, { canonical: true });
 
     if (diff.written === 0 && diff.deleted === 0) {
       const quiet = { ...emptyReport(), unchanged: true, durationMs: Date.now() - started, at: Date.now() };
