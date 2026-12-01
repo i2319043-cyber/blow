@@ -2463,6 +2463,7 @@ function syncContourMesh(){
   contourMesh.visible=contoursEnabled&&contoursReady&&!local;
 }
 function updateDemDetail(){
+  if(!reliefEnabled){if(demPatchMesh)demPatchMesh.visible=false;return}
   const d=camera.position.length();
   if(d>2.72){if(demPatchMesh)demPatchMesh.visible=false;syncContourMesh();return;}
   const win=detailWindow();if(!win){syncContourMesh();return;}
@@ -2555,9 +2556,10 @@ function pick(ev){
 
 /* ---------- camera moves ---------- */
 let fly=null;
-function dirFor(lat,lon){
-  const phi=(lon+180)/360*2*Math.PI,th=(90-lat)*Math.PI/180;
-  return new THREE.Vector3(-Math.cos(phi)*Math.sin(th),Math.cos(th),Math.sin(phi)*Math.sin(th));
+function dirFor(lat,lon,out){
+  const phi=(lon+180)/360*2*Math.PI,th=(90-lat)*Math.PI/180,s=Math.sin(th);
+  const v=out||new THREE.Vector3();
+  return v.set(-Math.cos(phi)*s,Math.cos(th),Math.sin(phi)*s);
 }
 function flyTo(lat,lon,dist){
   const from=camera.position.clone(),d0=from.length();
@@ -3140,15 +3142,19 @@ function wxHtml(id){const w=WX[id];if(!w)return '';const ru=A11.lang!=='en';
   return '<div class="wx" id="wxBox"><span>'+(ru?'t ':'t ')+(w.temp==null?'—':((w.temp>0?'+':'')+f1(w.temp,0)+'°'))+'</span><span>'+(ru?'ветер ':'wind ')+(w.wind==null?'—':f1(w.wind,0)+' м/с')+'</span><span>'+(ru?'осадки ':'rain ')+(w.rain==null?'—':f1(w.rain,1)+' мм')+'</span></div>'}
 
 const tanF=()=>Math.tan(camera.fov*Math.PI/360);
+const _proj=new THREE.Vector3(),_cd=new THREE.Vector3(),_scr={x:0,y:0};
 function toScreen(v){
-  const p=v.clone().project(camera);const w=canvas.clientWidth,h=canvas.clientHeight;
-  return {x:(p.x+1)/2*w,y:(1-p.y)/2*h};
+  _proj.copy(v).project(camera);const w=canvas.clientWidth,h=canvas.clientHeight;
+  _scr.x=(_proj.x+1)/2*w;_scr.y=(1-_proj.y)/2*h;return _scr;
 }
-function front(v){const cd=camera.position.clone().normalize();return v.dot(cd)}
+function front(v){return v.dot(_cd)}
 function sizePx(areaKm2,v){
   const s=Math.sqrt(areaKm2)/6371,dist=camera.position.distanceTo(v);
   return s*(canvas.clientHeight/2)/(tanF()*dist)*Math.max(.2,front(v));
 }
+const _llDir={};function llDirOf(c){const k=c.a2||c.n;let v=_llDir[k];if(!v){v=_llDir[k]=dirFor(c.ll[0],c.ll[1])}return v}
+const _cityDir={};
+function cityDir(id,i,ct){let a=_cityDir[id];if(!a)a=_cityDir[id]=[];if(!a[i])a[i]=dirFor(ct[2],ct[3]);return a[i]}
 function ensure(pool,key,cls){
   let e=pool[key];if(!e){e=document.createElement('div');e.className=cls;LB.appendChild(e);pool[key]=e;requestAnimationFrame(()=>requestAnimationFrame(()=>e.classList.add('in')))}
   e._seen=true;return e;
@@ -3163,35 +3169,41 @@ let lastLbl=0,lastKey='',gridTimer=0,gridAll=[];
 function tempColor(v){return rampAt(tOf(SPEC.tnow,v))}
 function updateLabels(force){
   const now=performance.now();if(!force&&now-lastLbl<(coarse?145:95))return;lastLbl=now;
-  const d=camera.position.length(),w=canvas.clientWidth;
+  _cd.copy(camera.position).normalize();
+  const d=camera.position.length();
   const tn=layer==='tnow'&&(live.state==='ok'||live.state==='stale');
   /* country names */
   if(d<2.9&&IDS.length){
     const cand=[];
     for(const id of IDS){
       const c=INFO[id];if(!c.ll||!c.area)continue;
-      const v=dirFor(c.ll[0],c.ll[1]);if(front(v)<0.25)continue;
+      const v=llDirOf(c);if(front(v)<0.25)continue;
       const sz=sizePx(c.area,v),need=Math.max(56,cName(c).length*9.5);
       if(sz>need)cand.push([id,v,sz]);
     }
     cand.sort((a,b)=>b[2]-a[2]);
-    for(const [id,v] of cand.slice(0,14)){
+    const top=cand.length>14?cand.slice(0,14):cand;
+    for(const [id,v,sz] of top){
       const c=INFO[id],e=ensure(nmPool,id,'nm');
       const sc=toScreen(v);
-      if(e._t!==cName(c)||e._tn!==tn){e._t=cName(c);e._tn=tn;const tv=tn?live.t[c.a2]:null;e.innerHTML=esc(cName(c))+(tv!=null?'<i style="color:#fff">'+SPEC.tnow.fmt(tv)+'</i>':'')}
-      e.style.transform='translate('+(sc.x-e.offsetWidth/2).toFixed(1)+'px,'+(sc.y-e.offsetHeight/2).toFixed(1)+'px)';
-      e.style.fontSize=Math.max(11,Math.min(26,cand.find(x=>x[0]===id)[2]/9))+'px';
+      if(e._t!==cName(c)||e._tn!==tn){e._t=cName(c);e._tn=tn;e._w=0;const tv=tn?live.t[c.a2]:null;e.innerHTML=esc(cName(c))+(tv!=null?'<i style="color:#fff">'+SPEC.tnow.fmt(tv)+'</i>':'')}
+      if(!e._w)e._w=e.offsetWidth||40;
+      e.style.transform='translate('+(sc.x-e._w/2).toFixed(1)+'px,'+(sc.y-10).toFixed(1)+'px)';
+      e.style.fontSize=Math.max(11,Math.min(26,sz/9))+'px';
     }
   }
   sweep(nmPool);
   if(citiesOn&&d<3.35){
     const maxAll=70;let n=0;
-    const ids=selected?[selected].concat(IDS.filter(i=>i!==selected)):IDS;
+    const ids=IDS;
+    for(let pass=0;pass<2;pass++){
     for(const id of ids){
+      if(pass===0&&id!==selected)continue;
+      if(pass===1&&id===selected)continue;
       if(n>=maxAll)break;
       const list=CITYBY[id];if(!list||!list.length)continue;
       const c=INFO[id];if(!c)continue;
-      const cap=list[0],vc=dirFor(cap[2],cap[3]);
+      const vc=cityDir(id,0,list[0]);
       const fv=front(vc);
       if(id!==selected&&fv<0.18)continue;
       const sz=c.area?sizePx(c.area,vc):80;
@@ -3204,7 +3216,7 @@ function updateLabels(force){
       else if(d<2.7)lim=1;
       else continue;
       for(let i=0;i<list.length&&i<lim&&n<maxAll;i++){
-        const ct=list[i],v=dirFor(ct[2],ct[3]);
+        const ct=list[i],v=cityDir(id,i,ct);
         if(front(v)<0.22)continue;
         const e=ensure(cityPool,id+'_'+i,'cty');
         const sc=toScreen(v);
@@ -3214,6 +3226,7 @@ function updateLabels(force){
         e.style.transform='translate('+(sc.x+7).toFixed(1)+'px,'+(sc.y-7).toFixed(1)+'px)';
         n++;
       }
+    }
     }
   }
   sweep(cityPool);
@@ -3251,6 +3264,7 @@ function updateLabels(force){
 let last=performance.now(),lastFrame=0,rafId=0;
 const frameInterval=coarse?1000/30:1000/45;
 const lightOffset=new THREE.Vector3(0.6,0.8,0.4);
+const _idleM=new THREE.Matrix4();let idleN=0;
 function loop(t){
   rafId=0;if(document.hidden)return;
   if(t-lastFrame<frameInterval){rafId=requestAnimationFrame(loop);return}
@@ -3260,16 +3274,20 @@ function loop(t){
   controls.rotateSpeed=THREE.MathUtils.clamp((d-1)*0.38,0.12,0.9);
   stars.rotation.y+=dt*0.004;
   controls.update();
+  const moving=fly||controls.autoRotate;
+  let camMoved=moving;
+  if(!camMoved){const e=camera.matrixWorld.elements,o=_idleM.elements;for(let i=0;i<16;i++) if(Math.abs(e[i]-o[i])>1e-7){camMoved=true;break}}
+  if(camMoved)_idleM.copy(camera.matrixWorld);
   if(terrainMotion&&reliefEnabled){
     terrainPhase+=dt*0.11;
     lightOffset.set(Math.cos(terrainPhase)*1.15,0.55+Math.sin(terrainPhase*.63)*0.32,Math.sin(terrainPhase)*1.15);
   }else lightOffset.set(0.6,0.8,0.4);
   dirL.position.copy(camera.position).add(lightOffset);
   if(cloudMesh.visible)cloudMesh.rotation.y+=dt*0.004;
-  stepDetail(dt);
-  updateDemDetail();
-  updateLabels();
-  renderer.render(scene,camera);
+  if(reliefEnabled)updateDemDetail();
+  if(camMoved||moving)updateLabels();
+  const must=camMoved||moving||cloudMesh.visible||(terrainMotion&&reliefEnabled)||idleN++%6===0;
+  if(must){idleN=camMoved?1:idleN;renderer.render(scene,camera)}
   rafId=requestAnimationFrame(loop);
 }
 document.addEventListener('visibilitychange',()=>{
