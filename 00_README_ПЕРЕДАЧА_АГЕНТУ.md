@@ -1777,6 +1777,11 @@ token, повтор после 401, удаление по 404, удаление 
 
 Итого: **218 тестов в 19 файлах**, `tsc --noEmit` и `vite build` чистые.
 
+Прогоны: CI `46590464309` — success; Build Android APK `46590464486` — success (debug и
+signed release, шаг «FCM для APK (если настроен)» прошёл по ветке «секрета нет»), после
+транзиентного `EOF` на `--log-failed` потребовался `gh run rerun --rerun-failed` —
+известная особенность раннера, см. §«Если `Gradle assembleRelease` упал…» в `ANDROID_APK.md`.
+
 ### 32.6 Что владельцу сделать руками (и почему это не автоматизируется)
 
 1. Создать проект Firebase и Android-приложение с package `ru.opciya.trainer`.
@@ -1791,5 +1796,10 @@ token, повтор после 401, удаление по 404, удаление 
 ### 32.7 Что осталось
 
 - проверка доставки на реальном устройстве (нужен APK с секретом и Firebase-проект);
+- **проверено**: `npx cap add android` + `patch-android-fcm.py` на свежем шаблоне — без
+  `google-services.json` скрипт печатает notice и выходит с 0; с файлом добавляет
+  `classpath 'com.google.gms:google-services:4.4.2'` (в шаблоне Capacitor уже есть
+  условный `apply plugin` в `app/build.gradle`, поэтому второй правки не требуется);
+  повторный запуск ничего не дублирует;
 - пункт 3 очереди: JSON `payload` → PostgreSQL, `kid`-ротация, кластерный Redis;
 - mTLS для `/api/v1/manager/*` — по-прежнему заготовка в `deploy/Caddyfile`.
