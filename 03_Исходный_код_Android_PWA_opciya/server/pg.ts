@@ -20,7 +20,7 @@
  * Не подключено автоматически: включается `STORE_BACKEND=postgres` +
  * `DATABASE_URL`. По умолчанию приложение продолжает жить на SQLite.
  */
-import { Pool, type PoolClient } from 'pg';
+import { Pool } from 'pg';
 import type { PersistedSnapshot } from './db.js';
 import type { AdminAuditEntry, ChatMessage, Forecast, LedgerEntry, MarketSignal, UserAccount, UserSession } from '../src/types.js';
 import { buildWrittenState, diffSnapshots, emptyWrittenState, splitEvictedKey, type WrittenState } from './snapshotDiff.js';
@@ -29,29 +29,26 @@ import { buildWrittenState, diffSnapshots, emptyWrittenState, splitEvictedKey, t
  * DDL. Генерируемые колонки — PG 12+; `jsonb` вместо `json`, чтобы сравнивать
  * и индексировать без перепарсинга. Триггеры append-only — в PL/pgSQL.
  */
-export const PG_SCHEMA = `
-CREATE TABLE IF NOT EXISTS app_meta (
+const SCHEMA_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS app_meta (
   key   TEXT PRIMARY KEY,
   value JSONB NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS users (
+)`,
+  `CREATE TABLE IF NOT EXISTS users (
   id          TEXT PRIMARY KEY,
   payload     JSONB NOT NULL,
   role        TEXT GENERATED ALWAYS AS (payload->>'role') STORED,
   status      TEXT GENERATED ALWAYS AS (payload->>'status') STORED,
   contact     TEXT GENERATED ALWAYS AS (lower(payload->>'contact')) STORED,
   deleted_at  TEXT GENERATED ALWAYS AS (payload->>'deletedAt') STORED
-);
-CREATE UNIQUE INDEX IF NOT EXISTS users_contact_uniq ON users (contact) WHERE contact IS NOT NULL;
-CREATE INDEX IF NOT EXISTS users_status_idx ON users (status);
-
-CREATE TABLE IF NOT EXISTS user_sessions (
+)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS users_contact_uniq ON users (contact) WHERE contact IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS users_status_idx ON users (status)`,
+  `CREATE TABLE IF NOT EXISTS user_sessions (
   user_id  TEXT PRIMARY KEY,
   payload  JSONB NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS balance_ledger (
+)`,
+  `CREATE TABLE IF NOT EXISTS balance_ledger (
   id               BIGINT PRIMARY KEY,
   user_id          TEXT   NOT NULL,
   op_type          TEXT   NOT NULL,
@@ -61,10 +58,9 @@ CREATE TABLE IF NOT EXISTS balance_ledger (
   idempotency_key  TEXT   NOT NULL UNIQUE,
   note             TEXT   NOT NULL,
   created_at       BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ledger_user_idx ON balance_ledger (user_id, id);
-
-CREATE TABLE IF NOT EXISTS forecasts (
+)`,
+  `CREATE INDEX IF NOT EXISTS ledger_user_idx ON balance_ledger (user_id, id)`,
+  `CREATE TABLE IF NOT EXISTS forecasts (
   id                 TEXT PRIMARY KEY,
   user_id            TEXT NOT NULL,
   client_request_id  TEXT NOT NULL,
@@ -74,38 +70,34 @@ CREATE TABLE IF NOT EXISTS forecasts (
   opened_at          BIGINT GENERATED ALWAYS AS ((payload->>'openedAt')::bigint) STORED,
   expires_at         BIGINT GENERATED ALWAYS AS ((payload->>'expiresAt')::bigint) STORED,
   UNIQUE (user_id, client_request_id)
-);
-CREATE INDEX IF NOT EXISTS forecasts_user_idx ON forecasts (user_id);
-CREATE INDEX IF NOT EXISTS forecasts_status_idx ON forecasts (status, expires_at);
-
-CREATE TABLE IF NOT EXISTS signals (
+)`,
+  `CREATE INDEX IF NOT EXISTS forecasts_user_idx ON forecasts (user_id)`,
+  `CREATE INDEX IF NOT EXISTS forecasts_status_idx ON forecasts (status, expires_at)`,
+  `CREATE TABLE IF NOT EXISTS signals (
   id           TEXT PRIMARY KEY,
   payload      JSONB NOT NULL,
   published_at BIGINT NOT NULL,
   strategy     TEXT GENERATED ALWAYS AS (payload->>'strategyCode') STORED,
   symbol       TEXT GENERATED ALWAYS AS (payload->>'symbol') STORED,
   outcome      TEXT GENERATED ALWAYS AS (payload->>'outcome') STORED
-);
-CREATE INDEX IF NOT EXISTS signals_published_idx ON signals (published_at DESC);
-
-CREATE TABLE IF NOT EXISTS signal_evicted (
+)`,
+  `CREATE INDEX IF NOT EXISTS signals_published_idx ON signals (published_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS signal_evicted (
   kind    TEXT NOT NULL,
   key     TEXT NOT NULL,
   wins    BIGINT NOT NULL,
   losses  BIGINT NOT NULL,
   refunds BIGINT NOT NULL,
   PRIMARY KEY (kind, key)
-);
-
-CREATE TABLE IF NOT EXISTS chat_messages (
+)`,
+  `CREATE TABLE IF NOT EXISTS chat_messages (
   id              TEXT PRIMARY KEY,
   thread_user_id  TEXT NOT NULL,
   payload         JSONB NOT NULL,
   created_at      BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS chat_thread_idx ON chat_messages (thread_user_id, created_at);
-
-CREATE TABLE IF NOT EXISTS admin_audit_log (
+)`,
+  `CREATE INDEX IF NOT EXISTS chat_thread_idx ON chat_messages (thread_user_id, created_at)`,
+  `CREATE TABLE IF NOT EXISTS admin_audit_log (
   id              BIGINT PRIMARY KEY,
   actor_id        TEXT NOT NULL,
   actor_name      TEXT NOT NULL,
@@ -113,25 +105,26 @@ CREATE TABLE IF NOT EXISTS admin_audit_log (
   target_user_id  TEXT NOT NULL,
   reason          TEXT NOT NULL,
   created_at      BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS audit_target_idx ON admin_audit_log (target_user_id, id);
-
-CREATE OR REPLACE FUNCTION opciya_append_only() RETURNS trigger AS $$
+)`,
+  `CREATE INDEX IF NOT EXISTS audit_target_idx ON admin_audit_log (target_user_id, id)`,
+  `CREATE OR REPLACE FUNCTION opciya_append_only() RETURNS trigger AS $$
 BEGIN
   RAISE EXCEPTION 'append-only: % в таблице % запрещён', TG_OP, TG_TABLE_NAME;
 END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS balance_ledger_append_only ON balance_ledger;
-CREATE TRIGGER balance_ledger_append_only
+$$ LANGUAGE plpgsql`,
+  `DROP TRIGGER IF EXISTS balance_ledger_append_only ON balance_ledger`,
+  `CREATE TRIGGER balance_ledger_append_only
   BEFORE UPDATE OR DELETE ON balance_ledger
-  FOR EACH ROW EXECUTE FUNCTION opciya_append_only();
-
-DROP TRIGGER IF EXISTS admin_audit_log_append_only ON admin_audit_log;
-CREATE TRIGGER admin_audit_log_append_only
+  FOR EACH ROW EXECUTE FUNCTION opciya_append_only()`,
+  `DROP TRIGGER IF EXISTS admin_audit_log_append_only ON admin_audit_log`,
+  `CREATE TRIGGER admin_audit_log_append_only
   BEFORE UPDATE OR DELETE ON admin_audit_log
-  FOR EACH ROW EXECUTE FUNCTION opciya_append_only();
-`;
+  FOR EACH ROW EXECUTE FUNCTION opciya_append_only()`,
+];
+
+/** Весь скрипт целиком — для psql/документации. */
+export const PG_SCHEMA = SCHEMA_STATEMENTS.join(';\n\n') + ';\n';
+
 
 /** Отчёт о записи — тот же контракт, что у SQLite-версии. */
 export interface PgSaveReport {
@@ -149,6 +142,22 @@ export interface PgSaveReport {
   unchanged: boolean;
   durationMs: number;
   at: number;
+}
+
+/**
+ * Минимальный интерфейс, который нужен хранилищу: `query` + транзакционный
+ * `connect`. Благодаря нему PgStore можно прогнать на встроенном PostgreSQL
+ * (PGlite) локально, без сервера и Docker — и отладить SQL до CI.
+ */
+export interface PgQueryable {
+  query<T = unknown>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  /** Выполнить скрипт из нескольких команд (DDL). Есть у PGlite; у `pg` — query. */
+  exec?(sql: string): Promise<unknown>;
+}
+
+export interface PgExecutor extends PgQueryable {
+  connect(): Promise<PgQueryable & { release(): void }>;
+  end(): Promise<void>;
 }
 
 const emptyReport = (): PgSaveReport => ({
@@ -169,19 +178,31 @@ const emptyReport = (): PgSaveReport => ({
 });
 
 export class PgStore {
-  private pool: Pool;
+  private pool: PgExecutor;
   private written: WrittenState = emptyWrittenState();
   lastSave: PgSaveReport = emptyReport();
 
-  constructor(connectionString: string) {
-    this.pool = new Pool({ connectionString, max: 4, connectionTimeoutMillis: 10_000 });
+  /**
+   * `connectionString` — обычная строка подключения (`pg.Pool`).
+   * Либо готовый исполнитель (тесты на PGlite, внешний пул).
+   */
+  constructor(target: string | PgExecutor) {
+    this.pool =
+      typeof target === 'string'
+        ? (new Pool({ connectionString: target, max: 4, connectionTimeoutMillis: 10_000 }) as unknown as PgExecutor)
+        : target;
   }
 
   /** Создать схему (идемпотентно). Ошибка подключения пробрасывается наверх. */
   async init(): Promise<void> {
     const client = await this.pool.connect();
     try {
-      await client.query(PG_SCHEMA);
+      // По одному statement-у: не зависим от того, разрешает ли драйвер
+      // multi-statement строку (pg — да, PGlite — нет), и видно, какой именно
+      // оператор сломался.
+      for (const statement of SCHEMA_STATEMENTS) {
+        await client.query(statement);
+      }
     } finally {
       client.release();
     }
@@ -290,7 +311,7 @@ export class PgStore {
       return quiet;
     }
 
-    const client: PoolClient = await this.pool.connect();
+    const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
       try {

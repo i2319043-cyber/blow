@@ -104,7 +104,24 @@ jobs:
         # tests/pg сам пропускается без DATABASE_URL, поэтому здесь он
         # выполняется полностью: схема, генерируемые колонки, append-only
         # триггеры, инкрементальная запись, миграция SQLite → PG со сверкой сумм.
-        run: npx vitest run tests/pg
+        run: |
+          set -o pipefail
+          npx vitest run tests/pg --reporter=verbose 2>&1 | tee pg-test.log
+
+      - name: Диагностика PG (аннотации в check-run)
+        # Логи джоб из этого окружения не скачиваются, поэтому падение
+        # выносим в аннотации: они читаются через API check-runs и видны
+        # прямо в интерфейсе GitHub.
+        if: failure()
+        run: |
+          if [ -f pg-test.log ]; then
+            grep -E "FAIL|Error|error:|expected|×|✕|relation|syntax|column" pg-test.log | tail -30 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          else
+            echo "::error::pg-test.log не создан — упало раньше тестов"
+          fi
+          exit 1
 
       - name: API с STORE_BACKEND=postgres — поднимается и отвечает
         run: |

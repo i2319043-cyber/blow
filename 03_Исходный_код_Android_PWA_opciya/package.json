@@ -42,6 +42,7 @@
   "devDependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/cli": "^7.6.11",
+    "@electric-sql/pglite": "^0.6.1",
     "@tailwindcss/vite": "^4.1.8",
     "@types/cors": "^2.8.18",
     "@types/express": "^5.0.2",
