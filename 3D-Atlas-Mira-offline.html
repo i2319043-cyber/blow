@@ -406,6 +406,8 @@ html.hc .search input,html.hc .pick,html.hc .sel,html.hc .modes .opt,html.hc .to
 .skip:focus{left:12px}
 #netBar{position:absolute;left:12px;right:12px;top:0;z-index:15;padding:7px 12px;border-radius:0 0 10px 10px;background:#7a2a2aee;color:#fff;font-size:12px;text-align:center;pointer-events:none}
 #netBar[hidden]{display:none!important}
+.cutchip{display:inline-block;margin:4px 6px 0 0;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.08);font-size:12px}
+.cutswatch{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1px solid #fff5}
 .legend.pinned,.legend.show{opacity:1!important;transform:none!important;pointer-events:auto!important}
 .mode-more{opacity:.92}
 #toolsExtra{display:flex;flex-direction:column;gap:6px}
@@ -529,6 +531,7 @@ html.offline #cloudBtn,html.offline #etopoBtn,html.offline #isobarBtn,html.offli
         <button id="fCities" type="button" aria-pressed="true">🏙 Крупные города</button>
         <button id="fMeasure" type="button" aria-pressed="false">📏 Измерить расстояние</button>
         <button id="fTravel" type="button">✈ Путешествие: две страны</button>
+        <button id="fCut" type="button" aria-pressed="false">🪨 Сечение Земли: слои до ядра</button>
         <button id="fEvents" type="button" aria-pressed="false">🌋 События: землетрясения, пожары, штормы</button>
         <button id="fShare" type="button">↗ Поделиться страной</button>
       </div>
@@ -1755,6 +1758,7 @@ let renderer;
     }
   }
   renderer.setPixelRatio(Math.min(devicePixelRatio||1, isiOS||coarse?1:1.5));
+  renderer.localClippingEnabled=true;
 })();
 const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(38,1,0.05,50);
@@ -1812,6 +1816,106 @@ const contourMesh=new THREE.Mesh(new THREE.SphereGeometry(1.032,160,96),new THRE
 const isobarMesh=new THREE.Mesh(new THREE.SphereGeometry(1.034,160,96),new THREE.MeshBasicMaterial({map:isobarTex,transparent:true,depthWrite:false,side:THREE.FrontSide,toneMapped:false}));
 contourMesh.renderOrder=2;isobarMesh.renderOrder=2.1;contourMesh.visible=false;isobarMesh.visible=false;
 scene.add(globe,etopoMesh,overlay,contourMesh,isobarMesh);
+
+const CUT={on:false,sel:null,meshes:[],plane:new THREE.Plane(new THREE.Vector3(1,0,0),0)};
+const EARTH_R=6371;
+const EARTH_LAYERS=[
+ {id:'crust',n:'Земная кора',en:'Crust',r0:0.984,r1:1,col:0xc4a574,
+  depth:'0–35 км (континенты до ~70 км, океан ~7 км)',t:'0…700 °C',
+  dens:'2,7–2,9 г/см³',state:'твёрдая',
+  rock:'гранит, базальт, осадочные породы',
+  min:'кварц, полевые шпаты, слюда, оливин, пироксены, кальцит',
+  txt:'Тонкая внешняя оболочка, на которой материки и океанское дно. Континентальная кора толще и легче (гранитный состав), океаническая — тоньше и базальтовая. Здесь землетрясения в верхних десятках километров и вся жизнь на планете.'},
+ {id:'umant',n:'Верхняя мантия',en:'Upper mantle',r0:0.935,r1:0.984,col:0x8b4a32,
+  depth:'~35–410 км',t:'~700…1400 °C',
+  dens:'3,3–3,7 г/см³',state:'твёрдая, частично пластичная (астеносфера)',
+  rock:'перидотит, эклогит',
+  min:'оливин, ортопироксен, клинопироксен, гранат, шпинель',
+  txt:'Под корой литосферная мантия, ниже — астеносфера, по которой «плывут» плиты. Конвекция здесь двигает континенты. На 410 км оливин переходит в вадслеит — граница переходной зоны.'},
+ {id:'trans',n:'Переходная зона',en:'Transition zone',r0:0.894,r1:0.935,col:0x6e2f28,
+  depth:'410–660 км',t:'~1400…1600 °C',
+  dens:'3,8–4,1 г/см³',state:'твёрдая (высокобарные фазы)',
+  rock:'мантийные породы высокого давления',
+  min:'вадслеит, рингвудит, маджорит, ферропериклаз',
+  txt:'Пояс, где минералы перестраивают кристаллическую решётку из‑за давления. Скачки скорости сейсмических волн (410 и 660 км) как раз от этих фазовых переходов. «Клад» воды в номинально сухих минералах.'},
+ {id:'lmant',n:'Нижняя мантия',en:'Lower mantle',r0:0.546,r1:0.894,col:0x4a1c22,
+  depth:'660–2890 км',t:'~1600…2800 °C',
+  dens:'4,4–5,6 г/см³',state:'твёрдая, очень вязкая',
+  rock:'бриджманитовая мантия',
+  min:'бриджманит (Mg,Fe)SiO₃, ферропериклаз, давреит, постперовскит у ядра',
+  txt:'Около половины массы Земли. Медленная конвекция за сотни миллионов лет. У границы с ядром (слой D″) аномалии и плюмы — корни крупных вулканических провинций.'},
+ {id:'ocore',n:'Внешнее ядро',en:'Outer core',r0:0.191,r1:0.546,col:0xd06018,
+  depth:'2890–5150 км',t:'~3500…5000 °C',
+  dens:'9,9–12,2 г/см³',state:'жидкое',
+  rock:'расплав железа и никеля',
+  min:'Fe–Ni расплав, ~5–10 % лёгких элементов (S, O, Si)',
+  txt:'Жидкое металлическое ядро. Течения в нём — динамо планеты: магнитное поле Земли. Сейсмические поперечные волны через него не проходят — так его и открыли.'},
+ {id:'icore',n:'Внутреннее ядро',en:'Inner core',r0:0,r1:0.191,col:0xf0c14a,
+  depth:'5150–6371 км (радиус ~1220 км)',t:'~5000…6000 °C',
+  dens:'12,8–13,1 г/см³',state:'твёрдое',
+  rock:'кристаллическое железо–никель',
+  min:'гексагональное плотноупакованное железо, никель',
+  txt:'Твёрдый шар несмотря на жару: огромное давление не даёт расплавиться. Растёт примерно на 0,5 мм в год, кристаллизуясь из внешнего ядра. Возможно, слегка анизотропен и медленно вращается относительно мантии.'}
+];
+function cutApplyClip(on){
+  const pl=on?[CUT.plane]:[];
+  [globeMat,overlay.material,etopoMat,contourMesh.material,isobarMesh.material,cloudMat].forEach(m=>{if(m)m.clippingPlanes=pl});
+  CUT.meshes.forEach(m=>m.visible=on);
+}
+function cutBuild(){
+  if(CUT.meshes.length)return;
+  const seg=coarse?40:64;
+  EARTH_LAYERS.forEach(L=>{
+    const R=Math.max(0.04,L.r1*0.992);
+    const mat=new THREE.MeshPhongMaterial({color:L.col,shininess:L.id==='ocore'||L.id==='icore'?90:18,specular:L.id.indexOf('core')>=0?0x664422:0x111111,clippingPlanes:[CUT.plane],clipShadows:true});
+    const sph=new THREE.Mesh(new THREE.SphereGeometry(R,seg,Math.max(24,seg/2)),mat);
+    sph.userData.lid=L.id;sph.renderOrder=0;sph.visible=false;scene.add(sph);CUT.meshes.push(sph);
+    const inner=L.r0*0.992,outer=L.r1*0.992;
+    const ring=new THREE.Mesh(new THREE.RingGeometry(inner,Math.max(outer,inner+0.01),seg),
+      new THREE.MeshBasicMaterial({color:L.col,side:THREE.DoubleSide,clippingPlanes:[]}));
+    ring.rotation.y=Math.PI/2;ring.position.x=0.002;ring.userData.lid=L.id;ring.visible=false;ring.renderOrder=4;scene.add(ring);CUT.meshes.push(ring);
+  });
+}
+function cutCard(L){
+  const nm=A11.lang==='en'?L.en:L.n;
+  return '<div class="ph"><div class="flag" aria-hidden="true">🪨</div><div style="min-width:0"><h1>'+esc(nm)+'</h1><p>'+(A11.lang==='en'?'Earth interior layer':'Слой недр Земли')+'</p></div><button class="close" id="close" aria-label="Закрыть">×</button></div>'
+    +'<div class="body"><p>'+esc(L.txt)+'</p>'
+    +'<p><span class="cutswatch" style="background:#'+L.col.toString(16).padStart(6,'0')+'"></span><b>'+(A11.lang==='en'?'Depth':'Глубина')+':</b> '+esc(L.depth)+'</p>'
+    +'<p><b>'+(A11.lang==='en'?'Temperature':'Температура')+':</b> '+esc(L.t)+'</p>'
+    +'<p><b>'+(A11.lang==='en'?'Density':'Плотность')+':</b> '+esc(L.dens)+'</p>'
+    +'<p><b>'+(A11.lang==='en'?'State':'Состояние')+':</b> '+esc(L.state)+'</p>'
+    +'<p><b>'+(A11.lang==='en'?'Rocks':'Породы')+':</b> '+esc(L.rock)+'</p>'
+    +'<p><b>'+(A11.lang==='en'?'Minerals':'Минералы')+':</b> '+esc(L.min)+'</p>'
+    +'<p class="sm">PREM / IASP91 · USGS · энциклопедическая сводка. Цифры — типичные, не точка бурения.</p>'
+    +'<div>'+EARTH_LAYERS.map(x=>'<button type="button" class="cutchip" data-cut="'+x.id+'" '+(x.id===L.id?'aria-pressed="true"':'')+'><span class="cutswatch" style="background:#'+x.col.toString(16).padStart(6,'0')+'"></span>'+esc(A11.lang==='en'?x.en:x.n)+'</button>').join('')+'</div></div>';
+}
+function cutSelect(id){
+  const L=EARTH_LAYERS.find(x=>x.id===id)||EARTH_LAYERS[0];
+  CUT.sel=L.id;
+  app.classList.add('has-sel');
+  panel.innerHTML=cutCard(L);
+  CUT.meshes.forEach(m=>{const on=m.userData.lid===L.id;if(m.material&&m.type){/* highlight ring scale */}});
+}
+function setCut(on){
+  CUT.on=!!on;cutBuild();cutApplyClip(CUT.on);
+  const b=$('fCut');if(b)b.setAttribute('aria-pressed',String(CUT.on));
+  if(!CUT.on){CUT.sel=null;if(!selected){app.classList.remove('has-sel');renderPanel()}toast('Сечение выключено');return}
+  if(M.on)setMeasure(false);if(EV.on)setEvents(false);
+  select(null);stopSpin();
+  camera.position.set(2.2,0.35,2.6).setLength(2.85);camera.up.set(0,1,0);camera.lookAt(0,0,0);rebuildControls();controls.autoRotate=false;
+  cutSelect('crust');
+  toast('Сечение: коснитесь слоя или кнопки в карточке');
+  featOpen(false);
+}
+function cutPick(ev){
+  if(!CUT.on||!CUT.meshes.length)return null;
+  const r=canvas.getBoundingClientRect();
+  ndc.set(((ev.clientX-r.left)/r.width)*2-1,-((ev.clientY-r.top)/r.height)*2+1);
+  ray.setFromCamera(ndc,camera);
+  const hit=ray.intersectObjects(CUT.meshes,false)[0];
+  return hit&&hit.object.userData.lid||null;
+}
+
 let contoursReady=false,isobarsReady=false,contoursEnabled=false,isobarsEnabled=false;
 const atmMat=new THREE.ShaderMaterial({
   uniforms:{c:{value:new THREE.Color('#45a9ff')},k:{value:0.9}},
@@ -2992,6 +3096,7 @@ window.addEventListener('pointerup',e=>{
   if(e.target!==canvas||d>7||dt>600||performance.now()-twistEnd<400)return;
   if(M.on){const p=llAt(e);if(p)measureTap(p);return}
   if(EV.on&&!Q.on){const p=llAt(e),h=p&&evNear(p);if(h){evShow(h);return}}
+  if(CUT.on){const lid=cutPick(e);if(lid){cutSelect(lid);return}}
   const id=pick(e);
   if(Q.on&&Q.mode==='find'){qAnswer(id);return}
   if(id){if(st.tabs==='cmp'&&selected&&id!==selected){st.cmp=id;renderPanel();drawHi();return}select(id,true)}
@@ -3523,6 +3628,8 @@ function setEvents(on){
   evRefresh();EV.timer=setInterval(evRefresh,10*60000);featOpen(false);
 }
 $('fEvents').onclick=()=>setEvents(!EV.on);
+if($('fCut'))$('fCut').onclick=()=>setCut(!CUT.on);
+panel.addEventListener('click',e=>{const b=e.target.closest('[data-cut]');if(b){cutSelect(b.dataset.cut);e.stopPropagation()}});
 $('evInfo').addEventListener('click',e=>{if(e.target.closest('#evBack')){$('evInfo').innerHTML=evSummary();return}const b=e.target.closest('[data-ef]');if(b){EV.filt=b.dataset.ef;evBuild();$('evInfo').innerHTML=evSummary()}});
 function evNear(p){
   if(!EV.mesh||!EV.items.length)return null;const v=dirFor(p.lat,p.lon),thr=.03*Math.max(.5,camera.position.length()-1);let best=null,bd=thr;
