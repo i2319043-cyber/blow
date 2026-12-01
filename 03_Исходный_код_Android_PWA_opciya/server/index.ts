@@ -1499,7 +1499,8 @@ app.post('/api/v1/manager/invites', requireManagerAuth, limitExport, validateBod
     '',
     `Выдано инвайтов: ${count}${body.note ? `, комментарий: ${body.note}` : ''}`,
   );
-  res.status(201).json({ invites: created });
+  // Статус отдаём сразу: клиент показывает свежие коды тем же компонентом, что и список.
+  res.status(201).json({ invites: created.map((invite) => ({ ...invite, status: inviteStatus(invite) })) });
 });
 
 /**
