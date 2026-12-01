@@ -1,6 +1,6 @@
 {
   "name": "opciya-client-app",
-  "version": "3.24.0",
+  "version": "3.25.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,7 +17,8 @@
     "cap:sync": "npm run build && cap sync android",
     "cap:open": "cap open android",
     "manager:credentials": "tsx server/tools/managerCredentials.ts",
-    "push:vapid": "tsx server/tools/vapidKeys.ts"
+    "push:vapid": "tsx server/tools/vapidKeys.ts",
+    "store:migrate": "tsx scripts/migrate-to-postgres.ts"
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",
@@ -29,6 +30,7 @@
     "express": "^5.1.0",
     "lightweight-charts": "^5.3.0",
     "lucide-react": "^0.511.0",
+    "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tsx": "^4.23.15",
@@ -43,6 +45,7 @@
     "@tailwindcss/vite": "^4.1.8",
     "@types/cors": "^2.8.18",
     "@types/express": "^5.0.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.5",
     "@types/uuid": "^10.0.0",

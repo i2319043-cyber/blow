@@ -24,6 +24,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  buildWrittenState,
+  diffSnapshots,
+  emptyWrittenState,
+  splitEvictedKey,
+  type WrittenState,
+} from './snapshotDiff.js';
 import type {
   AdminAuditEntry,
   ChatMessage,
@@ -94,18 +101,11 @@ export interface SaveReport {
 export class SqliteStore {
   private db: DatabaseSync;
   /**
-   * Теневая копия того, что уже в базе: JSON строк — чтобы не писать
-   * неизменившиеся сущности, множества id — для журналов (append-only).
+   * Теневая копия того, что уже в базе (общий расчёт — server/snapshotDiff.ts):
+   * JSON строк, чтобы не писать неизменившиеся сущности, и множества id для
+   * append-only журналов.
    */
-  private writtenUsers = new Map<string, string>();
-  private writtenSessions = new Map<string, string>();
-  private writtenForecasts = new Map<string, string>();
-  private writtenSignals = new Map<string, string>();
-  private writtenChat = new Map<string, string>();
-  private writtenLedger = new Set<number>();
-  private writtenAudit = new Set<number>();
-  private writtenEvicted = new Map<string, string>();
-  private writtenMeta: string | null = null;
+  private written: WrittenState = emptyWrittenState();
   /** Что произошло при последней записи (диагностика, тесты). */
   lastSave: SaveReport = SqliteStore.emptyReport();
 
@@ -139,44 +139,7 @@ export class SqliteStore {
 
   /** Запомнить содержимое базы как «уже записанное» (после load). */
   private remember(snapshot: PersistedSnapshot) {
-    this.writtenUsers.clear();
-    for (const user of snapshot.users) this.writtenUsers.set(user.id, JSON.stringify(user));
-
-    this.writtenSessions.clear();
-    for (const [userId, list] of Object.entries(snapshot.sessions)) {
-      this.writtenSessions.set(userId, JSON.stringify(list));
-    }
-
-    this.writtenForecasts.clear();
-    for (const forecast of snapshot.forecasts) {
-      this.writtenForecasts.set(forecast.id, JSON.stringify(forecast));
-    }
-
-    this.writtenSignals.clear();
-    for (const signal of snapshot.signals) this.writtenSignals.set(signal.id, JSON.stringify(signal));
-
-    this.writtenChat.clear();
-    for (const message of snapshot.chatMessages) this.writtenChat.set(message.id, JSON.stringify(message));
-
-    this.writtenLedger.clear();
-    for (const entry of snapshot.ledger) this.writtenLedger.add(entry.id);
-
-    this.writtenAudit.clear();
-    for (const entry of snapshot.auditLog) this.writtenAudit.add(entry.id);
-
-    this.writtenEvicted.clear();
-    const evicted = snapshot.signalEvicted;
-    if (evicted) {
-      for (const [key, c] of Object.entries(evicted.byStrategy)) {
-        this.writtenEvicted.set(`byStrategy\u0000${key}`, `${c.wins},${c.losses},${c.refunds}`);
-      }
-      for (const [key, c] of Object.entries(evicted.bySymbol)) {
-        this.writtenEvicted.set(`bySymbol\u0000${key}`, `${c.wins},${c.losses},${c.refunds}`);
-      }
-    }
-
-    this.writtenMeta = null;
-    // meta пишется отдельно: пустой объект и отсутствие строки — разные состояния
+    this.written = buildWrittenState(snapshot);
   }
 
   private migrate() {
@@ -337,7 +300,7 @@ ${APPEND_ONLY_TABLES.map(appendOnlyTriggers).join('\n')}
       meta,
     };
     this.remember(snapshot);
-    this.writtenMeta = metaRow?.value ?? null;
+    this.written.meta = metaRow?.value ?? null;
     return snapshot;
   }
 
@@ -354,100 +317,21 @@ ${APPEND_ONLY_TABLES.map(appendOnlyTriggers).join('\n')}
    */
   save(snapshot: PersistedSnapshot): SaveReport {
     const started = Date.now();
-    const report = SqliteStore.emptyReport();
+    const next = buildWrittenState(snapshot);
+    const diff = diffSnapshots(this.written, next, snapshot);
 
-    // --- что стало ---
-    const nextUsers = new Map<string, string>();
-    for (const user of snapshot.users) nextUsers.set(user.id, JSON.stringify(user));
-
-    const nextSessions = new Map<string, string>();
-    for (const [userId, list] of Object.entries(snapshot.sessions)) {
-      nextSessions.set(userId, JSON.stringify(list));
-    }
-
-    const nextForecasts = new Map<string, string>();
-    for (const forecast of snapshot.forecasts) {
-      nextForecasts.set(forecast.id, JSON.stringify(forecast));
-    }
-
-    const nextSignals = new Map<string, string>();
-    for (const signal of snapshot.signals) nextSignals.set(signal.id, JSON.stringify(signal));
-
-    const nextChat = new Map<string, string>();
-    for (const message of snapshot.chatMessages) nextChat.set(message.id, JSON.stringify(message));
-
-    const nextEvicted = new Map<string, string>();
-    const evictedSnapshot = snapshot.signalEvicted;
-    if (evictedSnapshot) {
-      for (const [key, c] of Object.entries(evictedSnapshot.byStrategy)) {
-        nextEvicted.set(`byStrategy\u0000${key}`, `${c.wins},${c.losses},${c.refunds}`);
-      }
-      for (const [key, c] of Object.entries(evictedSnapshot.bySymbol)) {
-        nextEvicted.set(`bySymbol\u0000${key}`, `${c.wins},${c.losses},${c.refunds}`);
-      }
-    }
-
-    const metaValue = JSON.stringify(snapshot.meta ?? {});
-
-    // --- что изменилось ---
-    const changedUsers: Array<[string, string]> = [];
-    for (const [id, payload] of nextUsers) {
-      if (this.writtenUsers.get(id) !== payload) changedUsers.push([id, payload]);
-    }
-    const deletedUsers = [...this.writtenUsers.keys()].filter((id) => !nextUsers.has(id));
-
-    const changedSessions: Array<[string, string]> = [];
-    for (const [userId, payload] of nextSessions) {
-      if (this.writtenSessions.get(userId) !== payload) changedSessions.push([userId, payload]);
-    }
-    const deletedSessions = [...this.writtenSessions.keys()].filter((id) => !nextSessions.has(id));
-
-    const changedForecasts: Array<Forecast> = [];
-    for (const forecast of snapshot.forecasts) {
-      if (this.writtenForecasts.get(forecast.id) !== JSON.stringify(forecast)) {
-        changedForecasts.push(forecast);
-      }
-    }
-    const deletedForecasts = [...this.writtenForecasts.keys()].filter((id) => !nextForecasts.has(id));
-
-    const changedSignals: Array<MarketSignal> = [];
-    for (const signal of snapshot.signals) {
-      if (this.writtenSignals.get(signal.id) !== JSON.stringify(signal)) changedSignals.push(signal);
-    }
-    const deletedSignals = [...this.writtenSignals.keys()].filter((id) => !nextSignals.has(id));
-
-    const changedChat: Array<ChatMessage> = [];
-    for (const message of snapshot.chatMessages) {
-      if (this.writtenChat.get(message.id) !== JSON.stringify(message)) changedChat.push(message);
-    }
-    const deletedChat = [...this.writtenChat.keys()].filter((id) => !nextChat.has(id));
-
-    const newLedger = snapshot.ledger.filter((entry) => !this.writtenLedger.has(entry.id));
-    const newAudit = snapshot.auditLog.filter((entry) => !this.writtenAudit.has(entry.id));
-
-    const changedEvicted: Array<[string, string]> = [];
-    for (const [key, value] of nextEvicted) {
-      if (this.writtenEvicted.get(key) !== value) changedEvicted.push([key, value]);
-    }
-    const deletedEvicted = [...this.writtenEvicted.keys()].filter((key) => !nextEvicted.has(key));
-
-    const metaChanged = this.writtenMeta !== metaValue;
-
-    const total = changedUsers.length + changedSessions.length + changedForecasts.length
-      + changedSignals.length + changedChat.length + newLedger.length + newAudit.length
-      + changedEvicted.length + (metaChanged ? 1 : 0);
-    const totalDeleted = deletedUsers.length + deletedSessions.length + deletedForecasts.length
-      + deletedSignals.length + deletedChat.length + deletedEvicted.length;
-
-    if (total === 0 && totalDeleted === 0) {
-      const quiet: SaveReport = { ...report, unchanged: true, durationMs: Date.now() - started, at: Date.now() };
+    if (diff.written === 0 && diff.deleted === 0) {
+      const quiet: SaveReport = {
+        ...SqliteStore.emptyReport(),
+        unchanged: true,
+        durationMs: Date.now() - started,
+        at: Date.now(),
+      };
       this.lastSave = quiet;
       return quiet;
     }
 
-    const upsertUser = this.db.prepare(
-      'INSERT OR REPLACE INTO users (id, payload) VALUES (?, ?)',
-    );
+    const upsertUser = this.db.prepare('INSERT OR REPLACE INTO users (id, payload) VALUES (?, ?)');
     const upsertSession = this.db.prepare(
       'INSERT OR REPLACE INTO user_sessions (user_id, payload) VALUES (?, ?)',
     );
@@ -484,28 +368,28 @@ ${APPEND_ONLY_TABLES.map(appendOnlyTriggers).join('\n')}
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      for (const [id, payload] of changedUsers) upsertUser.run(id, payload);
-      for (const id of deletedUsers) deleteUser.run(id);
-      for (const [userId, payload] of changedSessions) upsertSession.run(userId, payload);
-      for (const id of deletedSessions) deleteSession.run(id);
+      for (const [id, payload] of diff.changedUsers) upsertUser.run(id, payload);
+      for (const id of diff.deletedUsers) deleteUser.run(id);
+      for (const [userId, payload] of diff.changedSessions) upsertSession.run(userId, payload);
+      for (const id of diff.deletedSessions) deleteSession.run(id);
 
-      for (const forecast of changedForecasts) {
-        upsertForecast.run(forecast.id, forecast.userId, forecast.clientRequestId, JSON.stringify(forecast));
+      for (const { payload, entity } of diff.changedForecasts) {
+        upsertForecast.run(entity.id, entity.userId, entity.clientRequestId, payload);
       }
-      for (const id of deletedForecasts) deleteForecast.run(id);
+      for (const id of diff.deletedForecasts) deleteForecast.run(id);
 
-      for (const signal of changedSignals) {
-        upsertSignal.run(signal.id, JSON.stringify(signal), signal.publishedAt);
+      for (const { payload, entity } of diff.changedSignals) {
+        upsertSignal.run(entity.id, payload, entity.publishedAt);
       }
-      for (const id of deletedSignals) deleteSignal.run(id);
+      for (const id of diff.deletedSignals) deleteSignal.run(id);
 
-      for (const message of changedChat) {
-        upsertChat.run(message.id, message.threadUserId, JSON.stringify(message), message.createdAt);
+      for (const { payload, entity } of diff.changedChat) {
+        upsertChat.run(entity.id, entity.threadUserId, payload, entity.createdAt);
       }
-      for (const id of deletedChat) deleteChat.run(id);
+      for (const id of diff.deletedChat) deleteChat.run(id);
 
       // Журналы: только дозапись новых id
-      for (const entry of newLedger) {
+      for (const entry of diff.newLedger) {
         upsertLedger.run(
           entry.id,
           entry.userId,
@@ -518,7 +402,7 @@ ${APPEND_ONLY_TABLES.map(appendOnlyTriggers).join('\n')}
           entry.createdAt,
         );
       }
-      for (const entry of newAudit) {
+      for (const entry of diff.newAudit) {
         upsertAudit.run(
           entry.id,
           entry.actorId,
@@ -530,46 +414,38 @@ ${APPEND_ONLY_TABLES.map(appendOnlyTriggers).join('\n')}
         );
       }
 
-      for (const [key, value] of changedEvicted) {
-        const [kind, rawKey] = key.split('\u0000');
+      for (const [compound, value] of diff.changedEvicted) {
+        const { kind, key } = splitEvictedKey(compound);
         const [wins, losses, refunds] = value.split(',').map(Number);
-        upsertEvicted.run(kind, rawKey, wins, losses, refunds);
+        upsertEvicted.run(kind, key, wins, losses, refunds);
       }
-      for (const key of deletedEvicted) {
-        const [kind, rawKey] = key.split('\u0000');
-        deleteEvicted.run(kind, rawKey);
+      for (const compound of diff.deletedEvicted) {
+        const { kind, key } = splitEvictedKey(compound);
+        deleteEvicted.run(kind, key);
       }
 
-      if (metaChanged) upsertMeta.run('meta', metaValue);
+      if (diff.metaChanged) upsertMeta.run('meta', diff.metaValue);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
 
-    // Фиксируем новое состояние только после успешного коммита
-    this.writtenUsers = nextUsers;
-    this.writtenSessions = nextSessions;
-    this.writtenForecasts = nextForecasts;
-    this.writtenSignals = nextSignals;
-    this.writtenChat = nextChat;
-    this.writtenEvicted = nextEvicted;
-    for (const entry of newLedger) this.writtenLedger.add(entry.id);
-    for (const entry of newAudit) this.writtenAudit.add(entry.id);
-    this.writtenMeta = metaValue;
+    // Новое состояние фиксируем только после успешного коммита
+    this.written = next;
 
     const result: SaveReport = {
-      users: changedUsers.length,
-      sessions: changedSessions.length,
-      forecasts: changedForecasts.length,
-      signals: changedSignals.length,
-      chat: changedChat.length,
-      ledger: newLedger.length,
-      audit: newAudit.length,
-      evicted: changedEvicted.length,
-      meta: metaChanged ? 1 : 0,
-      deleted: totalDeleted,
-      written: total,
+      users: diff.changedUsers.length,
+      sessions: diff.changedSessions.length,
+      forecasts: diff.changedForecasts.length,
+      signals: diff.changedSignals.length,
+      chat: diff.changedChat.length,
+      ledger: diff.newLedger.length,
+      audit: diff.newAudit.length,
+      evicted: diff.changedEvicted.length,
+      meta: diff.metaChanged ? 1 : 0,
+      deleted: diff.deleted,
+      written: diff.written,
       unchanged: false,
       durationMs: Date.now() - started,
       at: Date.now(),

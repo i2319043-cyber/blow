@@ -349,7 +349,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.24.0';
+const APP_VERSION = process.env.APP_VERSION || '3.25.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -392,24 +392,11 @@ app.get('/api/v1/health', (_req, res) => {
  * трафик — идёт остановка или каталог данных недоступен для записи.
  * Состояние фида намеренно не влияет: демо-режим и закрытый рынок — норма.
  */
-app.get('/api/v1/ready', (_req, res) => {
+app.get('/api/v1/ready', async (_req, res) => {
   const storage = store.storageInfo();
-  const dataDir = (() => {
-    try {
-      return fs.existsSync(path.dirname(storage.path)) ? path.dirname(storage.path) : null;
-    } catch {
-      return null;
-    }
-  })();
-  let storageWritable = false;
-  try {
-    if (dataDir) {
-      fs.accessSync(dataDir, fs.constants.W_OK);
-      storageWritable = true;
-    }
-  } catch {
-    storageWritable = false;
-  }
+  // Для PostgreSQL «доступно» — это живой SELECT 1, для файловых бэкендов —
+  // каталог данных на запись. Проверка асинхронная, поэтому обработчик async.
+  const storageWritable = await store.pingStorage();
 
   const shuttingDown = serverShuttingDown;
   const ready = storageWritable && !shuttingDown;
@@ -418,7 +405,7 @@ app.get('/api/v1/ready', (_req, res) => {
     ready,
     version: APP_VERSION,
     checks: {
-      storage: storageWritable ? 'ok' : 'unwritable',
+      storage: storageWritable ? 'ok' : 'unavailable',
       storageBackend: storage.backend,
       shuttingDown,
     },
@@ -766,7 +753,10 @@ app.post('/api/v1/quotes/corridor', limitQuote, validateBody(corridorQuoteSchema
   res.json({ quote });
 });
 
-app.post('/api/v1/forecasts', limitForecast, validateBody(createForecastSchema), (req, res) => {
+// Обработчик async (v3.25): ответ уходит только после того, как ставка и прогноз
+// записаны. Для SQLite это синхронная запись, для PG — дожидаемся транзакции,
+// чтобы клиент не увидел «принято», а после падения процесса прогноза не было.
+app.post('/api/v1/forecasts', limitForecast, validateBody(createForecastSchema), async (req, res) => {
   const userId = resolveUserId(req);
   const user = store.getUser(userId);
   if (!user) {
@@ -940,6 +930,8 @@ app.post('/api/v1/forecasts', limitForecast, validateBody(createForecastSchema),
     lockedStake,
   });
 
+  // Деньги: сначала фиксируем в базе, потом отвечаем
+  await store.flush();
   res.status(201).json({ forecast, balance: balanceAfter, lockedStake });
 });
 
@@ -1950,6 +1942,17 @@ async function main() {
     }),
   );
 
+  // PostgreSQL (v3.25): подтягиваем данные до старта сервера — принимать
+  // запросы с пустым стором нельзя.
+  if (store.requiresAsyncInit) {
+    try {
+      await store.initPostgres();
+    } catch (err) {
+      console.error('[store] PostgreSQL недоступен:', err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+  }
+
   // Ротация ключа подписи (v3.23): SESSION_SECRET подписывает, SESSION_SECRET_PREVIOUS
   // (список через запятую) ещё проверяет — смена секрета не разлогинивает всех.
   configureSessionSecret(store.getSessionSecret(), sessionSecretsFromEnv(process.env.SESSION_SECRET_PREVIOUS));
@@ -1987,9 +1990,15 @@ async function main() {
       }
     }
     server.close(() => {
-      store.persistNow();
-      console.log('[opciya-api] остановлено, стор сохранён');
-      process.exit(0);
+      // PG пишет асинхронно: сначала дожидаемся очереди, потом выходим,
+      // иначе последняя транзакция (например, расчёт прогноза) потеряется.
+      void store
+        .flush()
+        .catch((err) => console.error('[store] flush error:', err))
+        .finally(() => {
+          console.log('[opciya-api] остановлено, стор сохранён');
+          process.exit(0);
+        });
     });
     // Keep-alive соединения (браузеры, fetch-пулы) держат close() сколько угодно
     // долго: при деплое это «зависший» перезапуск. Рвём их сразу после отказа
@@ -2001,8 +2010,10 @@ async function main() {
     }
     // Страховка: если соединения не закрылись за 5 с — выходим принудительно
     setTimeout(() => {
-      store.persistNow();
-      process.exit(0);
+      void store
+        .flush()
+        .catch(() => undefined)
+        .finally(() => process.exit(0));
     }, 5_000).unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));

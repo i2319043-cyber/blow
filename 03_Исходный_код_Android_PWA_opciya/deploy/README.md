@@ -237,6 +237,7 @@ openssl x509 -req -in manager.csr -CA manager-ca.crt -CAkey manager-ca.key -CAcr
 - [ ] `RATE_LIMIT_AUTH_MAX` поднят под CGNAT (60 и выше)
 - [ ] TLS-сертификат выпущен, HSTS включён
 - [ ] Ежедневный бэкап работает и **проверен восстановлением** хотя бы раз
+- [ ] (по желанию) PostgreSQL: `--profile postgres`, миграция со сверкой сумм, `STORE_BACKEND=postgres`
 - [ ] `systemctl restart opciya` не теряет прогнозы (проверить на тестовом аккаунте)
 - [ ] Health-мониторинг с алертом
 - [ ] Решение о переходе на Postgres зафиксировано по порогу из ADR-001 §5

@@ -1,10 +1,12 @@
 # CI приложения «Опция» (Этап 5, дополнено в v3.16).
 #
-# Два джоба:
+# Три джоба:
 #  • build-test — typecheck → тесты → сборка (обязательный);
 #  • docker — сборка образа для хостинга и smoke-проверка контейнера.
 #    Локально Docker нет, поэтому Dockerfile проверяется здесь: если он
-#    сломается, это выяснится до выкатки на VPS, а не во время неё.
+#    сломается, это выяснится до выкатки на VPS, а не во время неё;
+#  • postgres — PostgreSQL-хранилище и миграция SQLite → PG на настоящей СУБД
+#    (в песочнице сервера нет, поэтому единственный честный прогон — здесь).
 #
 # Почему не матрица версий Node: сервер использует `node:sqlite` (стабилен с
 # Node 22) и требует >= 22, поэтому фиксируем одну версию — ту же, что в README
@@ -61,6 +63,67 @@ jobs:
           name: opciya-dist
           path: 03_Исходный_код_Android_PWA_opciya/dist
           retention-days: 7
+
+
+  postgres:
+    name: postgres · хранилище и миграция
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: 03_Исходный_код_Android_PWA_opciya
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: opciya
+          POSTGRES_PASSWORD: opciya
+          POSTGRES_DB: opciya
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgres://opciya:opciya@127.0.0.1:5432/opciya
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 03_Исходный_код_Android_PWA_opciya/package-lock.json
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: Хранилище и миграция на настоящем PostgreSQL
+        # tests/pg сам пропускается без DATABASE_URL, поэтому здесь он
+        # выполняется полностью: схема, генерируемые колонки, append-only
+        # триггеры, инкрементальная запись, миграция SQLite → PG со сверкой сумм.
+        run: npx vitest run tests/pg
+
+      - name: API с STORE_BACKEND=postgres — поднимается и отвечает
+        run: |
+          set -euo pipefail
+          API_PORT=3111 STORE_BACKEND=postgres DATA_DIR="$(mktemp -d)" \
+            NODE_ENV=development SESSION_SECRET=ci-postgres-0123456789abcdef \
+            npx tsx server/index.ts > server.log 2>&1 &
+          pid=$!
+          trap 'kill $pid 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3111/api/v1/ready > ready.json 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat ready.json
+          grep -q '"storageBackend":"postgres"' ready.json
+          curl -fsS http://127.0.0.1:3111/api/v1/health | tee health.json | grep -q '"backend":"postgres"'
+          # Таблицы реально созданы и API писал в них
+          psql "$DATABASE_URL" -tAc "select count(*) from users" | grep -Eq '^[1-9]'
+          tail -20 server.log
 
   docker:
     name: docker build · smoke

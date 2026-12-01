@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { SqliteStore } from './db.js';
+import { SqliteStore, type PersistedSnapshot } from './db.js';
+import { PgStore } from './pg.js';
 import type { RefreshRecord } from './refreshTokens.js';
 import type { PushSubscriptionRecord } from './push.js';
 import type { FcmTokenRecord } from './fcm.js';
@@ -42,7 +43,21 @@ const DB_PATH = path.join(DATA_DIR, 'store.sqlite');
  * Бэкенд хранения: `sqlite` (по умолчанию, Этап 4) или `json` (прежний способ).
  * Переключается переменной STORE_BACKEND — удобно для отката и сравнения.
  */
-const STORE_BACKEND: 'sqlite' | 'json' = process.env.STORE_BACKEND === 'json' ? 'json' : 'sqlite';
+type StoreBackend = 'sqlite' | 'json' | 'postgres';
+
+/**
+ * Бэкенд хранения (v3.25): `sqlite` (по умолчанию), `json` (прежний способ) или
+ * `postgres` (несколько инстансов, аналитика, реплики). PostgreSQL включается
+ * явно: `STORE_BACKEND=postgres` + `DATABASE_URL`. Если база недоступна —
+ * приложение не стартует: молча писать мимо выбранного бэкенда хуже, чем
+ * понятная ошибка в логе.
+ */
+const STORE_BACKEND: StoreBackend =
+  process.env.STORE_BACKEND === 'json'
+    ? 'json'
+    : process.env.STORE_BACKEND === 'postgres'
+      ? 'postgres'
+      : 'sqlite';
 
 /**
  * Задержка отложенной записи. Снапшот-бэкенд переписывает все сущности целиком,
@@ -106,6 +121,18 @@ export interface SignalCounter {
   refunds: number;
 }
 
+/** `postgres://user:secret@host/db` → `postgres://user@host/db` (для логов). */
+export function redactDatabaseUrl(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.password) url.password = '***';
+    return url.toString();
+  } catch {
+    return 'postgres://…';
+  }
+}
+
 export class AppStore {
   private data: PersistedData;
   private saveTimer: NodeJS.Timeout | null = null;
@@ -117,10 +144,28 @@ export class AppStore {
   private savedSeq = 0;
   /** SQLite-хранилище (null в json-режиме или при недоступности) */
   private sqlite: SqliteStore | null = null;
-  private backend: 'sqlite' | 'json' = 'json';
+  /** PostgreSQL-хранилище (v3.25): асинхронное, включается явно */
+  private pg: PgStore | null = null;
+  /** Очередь записи в PG: сохранения выполняются строго по порядку */
+  private pgQueue: Promise<void> = Promise.resolve();
+  private pgReady = false;
+  private backend: StoreBackend = 'json';
 
   constructor() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
+
+    if (STORE_BACKEND === 'postgres') {
+      const url = process.env.DATABASE_URL;
+      if (!url) {
+        throw new Error('STORE_BACKEND=postgres требует DATABASE_URL (пример — deploy/opciya.env.example)');
+      }
+      this.pg = new PgStore(url);
+      this.backend = 'postgres';
+      // Данные подтянет initPostgres(): у `pg` нет синхронного API, и делать вид,
+      // что он есть (блокирующий обход через процесс), хуже честного await в main().
+      this.data = this.createInitialData();
+      return;
+    }
 
     let loaded: PersistedData | null = null;
 
@@ -150,12 +195,52 @@ export class AppStore {
       loaded = this.readStoreFile(STORE_PATH) ?? this.readStoreFile(STORE_BAK_PATH);
     }
 
-    if (loaded) {
-      this.data = loaded;
-    } else {
-      this.data = this.createInitialData();
-      this.persistNow();
+    this.data = loaded ?? this.createInitialData();
+    this.afterLoad(Boolean(loaded));
+  }
+
+  /**
+   * Загрузка PostgreSQL-бэкенда. Вызывается из main() до старта HTTP-сервера:
+   * сервер не должен принимать запросы, пока стора нет в памяти.
+   */
+  public async initPostgres(): Promise<void> {
+    if (!this.pg) return;
+    await this.pg.init();
+    const loaded = await this.pg.load();
+    this.data = (loaded as PersistedData | null) ?? this.createInitialData();
+    this.pgReady = true;
+    this.afterLoad(Boolean(loaded));
+    await this.flush();
+    console.log(`[store] PostgreSQL подключён: пользователей ${this.data.users.length}`);
+  }
+
+  /**
+   * Проверка доступности хранилища для /ready: для PostgreSQL — живой запрос
+   * (SELECT 1), для файловых бэкендов — каталог данных на запись.
+   */
+  public async pingStorage(): Promise<boolean> {
+    if (this.backend === 'postgres' && this.pg) return this.pg.ping();
+    const infoPath = (this.storageInfo() as { path?: string }).path;
+    if (!infoPath) return false;
+    try {
+      fs.accessSync(path.dirname(infoPath), fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
     }
+  }
+
+  /** Нужно ли дождаться initPostgres() перед стартом сервера. */
+  public get requiresAsyncInit(): boolean {
+    return this.backend === 'postgres' && !this.pgReady;
+  }
+
+  /**
+   * Общая часть после загрузки данных: номер запуска, первый снимок, секрет.
+   * В PG-режиме записи встают в очередь — поэтому сразу flush().
+   */
+  private afterLoad(hadData: boolean) {
+    if (!hadData) this.persistNow();
 
     // Каждый старт получает новый номер — идентификаторы тиков остаются
     // монотонными и после перезапуска сервера.
@@ -304,6 +389,43 @@ export class AppStore {
   }
 
   /**
+   * Поставить сохранение в очередь PostgreSQL. Записи идут строго по порядку
+   * (одна транзакция за другой), а лишние схлопываются: если за время записи
+   * пришли новые изменения, задача просто увидит `savedSeq < seq` и не станет
+   * писать устаревший снимок.
+   */
+  private enqueuePgSave() {
+    if (!this.pg) return;
+    const seq = this.mutationSeq;
+    this.pgQueue = this.pgQueue.then(async () => {
+      if (!this.pg || this.savedSeq >= seq) return;
+      try {
+        const snapshot = this.data as unknown as PersistedSnapshot;
+        await this.pg.save(snapshot);
+        this.savedSeq = seq;
+      } catch (err) {
+        console.error('[store] PostgreSQL save error:', err instanceof Error ? err.message : err);
+      }
+    });
+  }
+
+  /**
+   * Дождаться, пока всё записано. Для SQLite/JSON запись синхронная и метод
+   * ничего не ждёт. Для PG — до трёх кругов очереди, чтобы покрыть изменения,
+   * пришедшие во время записи.
+   */
+  public async flush(): Promise<void> {
+    this.persistNow();
+    if (this.backend !== 'postgres' || !this.pg) return;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await this.pgQueue;
+      if (this.savedSeq >= this.mutationSeq) return;
+      this.enqueuePgSave();
+    }
+    await this.pgQueue;
+  }
+
+  /**
    * Атомарная запись: сначала во временный файл + fsync, затем rename поверх
    * основного. Прежнее содержимое сохраняется как store.json.bak, поэтому
    * падение процесса посреди записи не оставляет «полузаписанный» JSON.
@@ -312,6 +434,11 @@ export class AppStore {
     // Ничего не менялось с прошлой удачной записи — не трогаем диск.
     // (savedSeq > 0: на старте нужно записать хотя бы снимок состояния.)
     if (this.savedSeq > 0 && this.mutationSeq === this.savedSeq) return;
+    if (this.backend === 'postgres' && this.pg) {
+      if (!this.pgReady) return;
+      this.enqueuePgSave();
+      return;
+    }
     if (this.backend === 'sqlite' && this.sqlite) {
       try {
         this.sqlite.save(this.data as unknown as Parameters<SqliteStore['save']>[0]);
@@ -362,6 +489,15 @@ export class AppStore {
 
   /** Диагностика хранилища для /api/v1/health и тестов. */
   public storageInfo() {
+    if (this.backend === 'postgres' && this.pg) {
+      return {
+        backend: 'postgres' as const,
+        /** Хост и база без пароля: строка подключения — секрет. */
+        target: redactDatabaseUrl(process.env.DATABASE_URL),
+        /** Счётчики обновляются при записи; полный подсчёт — в /ready (async). */
+        lastSave: this.pg.lastSave,
+      };
+    }
     if (this.backend === 'sqlite' && this.sqlite) {
       return { backend: 'sqlite' as const, path: DB_PATH, ...this.sqlite.stats() };
     }

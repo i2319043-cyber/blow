@@ -179,6 +179,54 @@ docker compose logs api | grep -i fcm     # при старте пишется �
 - Уведомление приходит только при открытом приложении — на части прошивок (Xiaomi, Huawei,
   Samsung) нужно разрешить «Автозапуск» и снять оптимизацию батареи для «Опции».
 
+## Переезд на PostgreSQL (v3.25, когда SQLite станет тесно)
+
+Признаки, что пора: несколько инстансов API за балансировщиком, отчёты по тикам
+и точности стратегий прямо в SQL, реплика для бэкапов. До этого SQLite в WAL
+справляется, и трогать его не нужно.
+
+PostgreSQL запускается профилем compose — по умолчанию он не поднимается и место
+не занимает. Шаги выполнимы с телефона (Termux):
+
+```bash
+cd /opt/opciya
+# 1) пароль базы: впишите свой в deploy/.env (строка POSTGRES_PASSWORD), затем
+docker compose -f deploy/docker-compose.yml --profile postgres up -d
+docker compose -f deploy/docker-compose.yml ps        # postgres healthy
+
+# 2) перенос данных: скрипт ничего не удаляет в SQLite и сверяет суммы журнала
+docker compose -f deploy/docker-compose.yml exec api \
+  npx tsx scripts/migrate-to-postgres.ts
+# ожидаем: «сверка сошлась», строки ledger/users совпадают
+
+# 3) включить: в deploy/.env раскомментировать
+#    STORE_BACKEND=postgres
+#    DATABASE_URL=postgres://opciya:<пароль>@postgres:5432/opciya
+docker compose -f deploy/docker-compose.yml up -d api
+curl -s https://<домен>/api/v1/health | grep -o '"backend":"postgres"'
+```
+
+Что важно знать:
+
+- **миграция отказывается работать в непустую базу** — это защита от «перепутал
+  DATABASE_URL и смешал данные»; при необходимости очистите схему вручную;
+- **журналы защищены триггерами** и в PostgreSQL: `UPDATE`/`DELETE` по
+  `balance_ledger` и `admin_audit_log` невозможны;
+- **запись инкрементальная**, как в SQLite: правка одного пользователя — одна
+  строка, а не перезапись базы;
+- **остановка**: `docker stop` дожидается записи очереди (SIGTERM → flush), но
+  `kill -9` этого не гарантирует — обычный `docker compose restart` безопасен;
+- **откат**: убрать две строки из `.env` и перезапустить — SQLite за это время
+  не менялся, но помните: изменения, сделанные на PostgreSQL, в SQLite не
+  попадут. Откат имеет смысл сразу после переезда, а не через неделю.
+
+Бэкап PostgreSQL (когда это уже основной стор):
+
+```bash
+docker compose -f deploy/docker-compose.yml exec -T postgres \
+  pg_dump -U opciya opciya | gzip > /var/backups/opciya/pg-$(date +%F).sql.gz
+```
+
 ## Обслуживание
 
 ```bash

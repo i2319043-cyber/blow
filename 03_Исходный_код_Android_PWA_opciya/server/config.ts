@@ -190,6 +190,31 @@ export function validateConfig(env: NodeJS.ProcessEnv = process.env): ConfigIssu
       message: 'MANAGER_TOTP_SECRET слишком короткий — нужен base32-секрет от аутентификатора (32 символа).',
     });
   }
+  // Хранилище (v3.25): postgres включается только вместе с DATABASE_URL,
+  // иначе сервер не стартует — это уже проверяет AppStore, здесь предупреждаем.
+  const backend = env.STORE_BACKEND || 'sqlite';
+  if (!['sqlite', 'json', 'postgres'].includes(backend)) {
+    issues.push({
+      level: production ? 'error' : 'warn',
+      key: 'STORE_BACKEND',
+      message: `Неизвестный STORE_BACKEND=${backend}: допустимы sqlite, json, postgres.`,
+    });
+  }
+  if (backend === 'postgres' && !env.DATABASE_URL) {
+    issues.push({
+      level: production ? 'error' : 'warn',
+      key: 'DATABASE_URL',
+      message: 'STORE_BACKEND=postgres требует DATABASE_URL (postgres://user:пароль@host:5432/opciya).',
+    });
+  }
+  if (production && backend === 'postgres' && !/sslmode=/.test(env.DATABASE_URL || '')) {
+    issues.push({
+      level: 'warn',
+      key: 'DATABASE_URL',
+      message: 'DATABASE_URL без sslmode: для базы на другом узле добавьте sslmode=require.',
+    });
+  }
+
   if (production && env.ALLOWED_ORIGINS === '*') {
     issues.push({
       level: 'warn',
