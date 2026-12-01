@@ -87,6 +87,20 @@ export function checkInvite(invite: InviteRecord | null | undefined, now: number
 }
 
 /** Человекочитаемая причина отказа (без подсказок, какой именно код существует). */
+/**
+ * Состояние инвайта для интерфейса руководителя (v3.19, Приложение №2).
+ * Порядок проверок важен: отозванный код не должен выглядеть «использованным»
+ * или «просроченным», иначе руководитель не поймёт, что произошло.
+ */
+export type InviteStatus = 'ACTIVE' | 'USED' | 'EXPIRED' | 'REVOKED';
+
+export function inviteStatus(invite: InviteRecord, now = Date.now()): InviteStatus {
+  if (invite.revokedAt) return 'REVOKED';
+  if (invite.expiresAt > 0 && now > invite.expiresAt) return 'EXPIRED';
+  if (invite.uses >= invite.maxUses) return 'USED';
+  return 'ACTIVE';
+}
+
 export function describeInviteReject(reason: InviteRejectReason | undefined): string {
   switch (reason) {
     case 'REVOKED':

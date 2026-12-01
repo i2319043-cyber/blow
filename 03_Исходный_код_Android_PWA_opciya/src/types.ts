@@ -234,7 +234,7 @@ export interface AdminAuditEntry {
   id: number;
   actorId: string;
   actorName: string;
-  actionType: 'USER_BLOCK' | 'USER_UNBLOCK' | 'VIEW_PROFILE' | 'CHAT_REPLY' | 'INVITE_CREATED';
+  actionType: 'USER_BLOCK' | 'USER_UNBLOCK' | 'VIEW_PROFILE' | 'CHAT_REPLY' | 'INVITE_CREATED' | 'INVITE_REVOKED';
   targetUserId: string;
   reason: string;
   createdAt: number;
@@ -269,6 +269,23 @@ export interface PushDeliveryResult {
   failed: number;
   removed: number;
   skipped?: 'DISABLED' | 'NO_SUBSCRIPTIONS' | 'TOPIC_OFF';
+}
+
+/** Инвайт-код в интерфейсе руководителя (v3.19). */
+export interface ManagerInvite {
+  code: string;
+  note: string;
+  createdAt: number;
+  createdBy: string;
+  /** 0 — бессрочный */
+  expiresAt: number;
+  maxUses: number;
+  uses: number;
+  usedBy: string[];
+  usedAt: number | null;
+  revokedAt: number | null;
+  revokedBy: string | null;
+  status: 'ACTIVE' | 'USED' | 'EXPIRED' | 'REVOKED';
 }
 
 export interface SystemStatus {

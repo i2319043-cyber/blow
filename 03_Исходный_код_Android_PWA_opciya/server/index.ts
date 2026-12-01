@@ -30,7 +30,13 @@ import { formatIssues, hasErrors, readConfig, validateConfig } from './config.js
 import { accessLog } from './accessLog.js';
 import { readDemoManagerCode, readManagerCredentials, verifyManagerLogin } from './managerAuth.js';
 import { hashPassword, verifyPassword } from './totp.js';
-import { MAX_INVITES_PER_REQUEST, checkInvite, describeInviteReject, normalizeInviteCode } from './invites.js';
+import {
+  MAX_INVITES_PER_REQUEST,
+  checkInvite,
+  describeInviteReject,
+  inviteStatus,
+  normalizeInviteCode,
+} from './invites.js';
 import { sanitizeImage, securityHeaders } from './images.js';
 import {
   authSessionSchema,
@@ -303,7 +309,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.19.0';
+const APP_VERSION = process.env.APP_VERSION || '3.20.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -1467,7 +1473,14 @@ app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, validateB
  * Просмотр — кто, когда, сколько раз использован и кем.
  */
 app.get('/api/v1/manager/invites', requireManagerAuth, (_req, res) => {
-  res.json({ invites: store.listInvites(), maxPerRequest: MAX_INVITES_PER_REQUEST });
+  const now = Date.now();
+  // Статус считает сервер: у клиента нет гарантированно верных часов, а
+  // «истёк/использован/отозван» — это одно поле, которое нельзя показать неверно.
+  res.json({
+    invites: store.listInvites().map((invite) => ({ ...invite, status: inviteStatus(invite, now) })),
+    maxPerRequest: MAX_INVITES_PER_REQUEST,
+    now,
+  });
 });
 
 app.post('/api/v1/manager/invites', requireManagerAuth, limitExport, validateBody(invitesSchema), (req, res) => {
@@ -1487,6 +1500,32 @@ app.post('/api/v1/manager/invites', requireManagerAuth, limitExport, validateBod
     `Выдано инвайтов: ${count}${body.note ? `, комментарий: ${body.note}` : ''}`,
   );
   res.status(201).json({ invites: created });
+});
+
+/**
+ * Отзыв инвайта (v3.19): код, который уже выдан, но ещё не использован,
+ * руководитель может погасить — например, если письмо попало не тому.
+ * Уже использованный инвайт отзыв не «отменяет»: аккаунт пользователя
+ * остаётся, его при необходимости блокируют отдельным действием.
+ */
+app.post('/api/v1/manager/invites/:code/revoke', requireManagerAuth, (req, res) => {
+  const code = normalizeInviteCode(String(req.params.code));
+  const invite = code ? store.findInvite(code) : null;
+  if (!invite) {
+    res.status(404).json({ error: 'INVITE_NOT_FOUND' });
+    return;
+  }
+  if (invite.revokedAt) {
+    res.status(409).json({ error: 'ALREADY_REVOKED', message: 'Инвайт уже отозван.' });
+    return;
+  }
+  const revoked = store.revokeInvite(code, 'mgr-001');
+  if (!revoked) {
+    res.status(409).json({ error: 'ALREADY_REVOKED', message: 'Инвайт уже отозван.' });
+    return;
+  }
+  store.appendAudit('mgr-001', 'Руководитель проекта', 'INVITE_REVOKED', '', `Отозван инвайт ${code}`);
+  res.json({ invite: { ...revoked, status: inviteStatus(revoked) } });
 });
 
 app.get('/api/v1/manager/chats', requireManagerAuth, (_req, res) => {

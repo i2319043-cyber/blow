@@ -361,6 +361,15 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           <div className="text-[10px] text-slate-500 leading-snug">
             Скрывает или показывает нижнюю панель вкладок Android.
           </div>
+
+          {/* Приложение №2 (v3.19): ссылка, чтобы руководитель нашёл вход с телефона */}
+          <a
+            href="/manager"
+            className="flex items-center justify-center gap-1.5 pt-2 mt-1 border-t border-slate-800 text-[10.5px] font-semibold text-slate-500 hover:text-slate-300"
+          >
+            <ShieldCheck className="w-3 h-3" />
+            Вход руководителя (Приложение №2)
+          </a>
         </div>
       </aside>
     </div>

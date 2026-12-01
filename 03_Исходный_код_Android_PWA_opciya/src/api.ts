@@ -2,6 +2,7 @@ import {
   Candle,
   ChatAttachment,
   ChatMessage,
+  ManagerInvite,
   PushConfigResponse,
   PushDeliveryResult,
   PushSubscriptionInfo,
@@ -164,6 +165,13 @@ export function setManagerCredentialsProvider(provider: (() => ManagerLoginInput
   managerRefreshExp = 0;
 }
 
+/**
+ * Демо-код, которым руководитель вошёл вручную (Приложение №2 на стенде).
+ * Нужен, чтобы после истечения access-токена повторный вход использовал тот
+ * же код, а не дефолтный DEMO-MANAGER.
+ */
+let demoManagerCode: string | null = null;
+
 function managerLoginBody(): Record<string, string> {
   const credentials = managerCredentialsProvider?.();
   if (credentials && credentials.login && credentials.password) {
@@ -173,7 +181,7 @@ function managerLoginBody(): Record<string, string> {
       ...(credentials.totp ? { totp: credentials.totp } : {}),
     };
   }
-  const demoCode = (window as unknown as { __managerCode?: string }).__managerCode;
+  const demoCode = demoManagerCode || (window as unknown as { __managerCode?: string }).__managerCode;
   return { managerCode: demoCode || 'DEMO-MANAGER' };
 }
 
@@ -183,6 +191,43 @@ let managerTokenExp = 0;
 /** Refresh руководителя живёт 8 часов и не смешивается с пользовательским. */
 let managerRefresh: string | null = null;
 let managerRefreshExp = 0;
+
+/**
+ * Refresh руководителя переживает перезагрузку страницы: держим его в
+ * sessionStorage (закрыл вкладку — сессия пропала). Access-токен не храним:
+ * он короткоживущий, его всегда можно обменять.
+ */
+const MANAGER_SESSION_KEY = 'opciya_manager_refresh';
+
+function saveManagerSession(): void {
+  try {
+    if (managerRefresh && managerRefreshExp) {
+      sessionStorage.setItem(MANAGER_SESSION_KEY, JSON.stringify({ t: managerRefresh, e: managerRefreshExp }));
+    } else {
+      sessionStorage.removeItem(MANAGER_SESSION_KEY);
+    }
+  } catch {
+    /* приватный режим: обойдёмся без сохранения */
+  }
+}
+
+function restoreManagerSession(): void {
+  try {
+    const raw = sessionStorage.getItem(MANAGER_SESSION_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { t?: string; e?: number };
+    if (parsed.t && parsed.e && parsed.e > Date.now()) {
+      managerRefresh = parsed.t;
+      managerRefreshExp = parsed.e;
+    } else {
+      sessionStorage.removeItem(MANAGER_SESSION_KEY);
+    }
+  } catch {
+    /* повреждённое значение просто игнорируем */
+  }
+}
+
+restoreManagerSession();
 
 async function exchangeManagerRefresh(): Promise<string | null> {
   if (!managerRefresh || managerRefreshExp <= Date.now()) return null;
@@ -204,6 +249,7 @@ async function exchangeManagerRefresh(): Promise<string | null> {
     if (data.refreshToken) {
       managerRefresh = data.refreshToken;
       managerRefreshExp = data.refreshExpiresAt || Date.now() + 60 * 60_000;
+      saveManagerSession();
     }
     return managerToken;
   } catch {
@@ -229,10 +275,74 @@ async function ensureManagerToken(): Promise<string | null> {
     if (data.refreshToken) {
       managerRefresh = data.refreshToken;
       managerRefreshExp = data.refreshExpiresAt || Date.now() + 60 * 60_000;
+      saveManagerSession();
     }
     return managerToken;
   } catch {
     return null;
+  }
+}
+
+/** Что можно предъявить на /auth/manager-session: учётные данные или демо-код. */
+export type ManagerAuthInput = ManagerLoginInput | { managerCode: string };
+
+/**
+ * Явный вход руководителя из Приложения №2. Отдельно от `ensureManagerToken`:
+ * там токен добывается «незаметно» (провайдер/демо-код), а здесь пользователь
+ * вводит логин, пароль и код из аутентификатора руками.
+ */
+export async function managerSignIn(
+  input: ManagerAuthInput,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const res = await fetch('/api/v1/auth/manager-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as AuthPair & { error?: string; message?: string };
+    if (!res.ok || !data.sessionToken) {
+      return { ok: false, error: data.message || data.error || `HTTP ${res.status}` };
+    }
+    managerToken = data.sessionToken;
+    managerTokenExp = data.sessionExpiresAt || Date.now() + 60 * 60_000;
+    managerRefresh = data.refreshToken ?? null;
+    managerRefreshExp = data.refreshExpiresAt || 0;
+    if ('login' in input) {
+      demoManagerCode = null;
+      // Провайдер позволяет молча продлевать сессию: TOTP спрашивается один раз.
+      setManagerCredentialsProvider(() => ({
+        login: input.login,
+        password: input.password,
+        ...(input.totp ? { totp: input.totp } : {}),
+      }));
+    } else {
+      demoManagerCode = input.managerCode;
+      setManagerCredentialsProvider(null);
+    }
+    saveManagerSession();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
+
+/** Есть ли живая сессия руководителя (access или refresh). */
+export function managerSignedIn(): boolean {
+  return Boolean(managerToken && managerTokenExp > Date.now()) || Boolean(managerRefresh && managerRefreshExp > Date.now());
+}
+
+export function managerSignOut(): void {
+  managerToken = null;
+  managerTokenExp = 0;
+  managerRefresh = null;
+  managerRefreshExp = 0;
+  demoManagerCode = null;
+  setManagerCredentialsProvider(null);
+  try {
+    sessionStorage.removeItem(MANAGER_SESSION_KEY);
+  } catch {
+    /* без хранилища выходим «в памяти» */
   }
 }
 
@@ -489,6 +599,36 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // ---------- Инвайты (Приложение №2, v3.19) ----------
+
+  managerInvites: async () => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ invites: ManagerInvite[]; maxPerRequest: number; now: number }>(
+      '/api/v1/manager/invites',
+      { headers: { 'x-session-token': token } },
+    );
+  },
+
+  managerCreateInvites: async (body: { count: number; note?: string; days?: number }) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ invites: ManagerInvite[] }>('/api/v1/manager/invites', {
+      method: 'POST',
+      headers: { 'x-session-token': token },
+      body: JSON.stringify(body),
+    });
+  },
+
+  managerRevokeInvite: async (code: string) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ invite: ManagerInvite }>(
+      `/api/v1/manager/invites/${encodeURIComponent(code)}/revoke`,
+      { method: 'POST', headers: { 'x-session-token': token } },
+    );
+  },
 
   // Manager API preview helpers (Stage 2 App #2 contract verification).
   // Идентификация — подписанный токен руководителя, а не заголовки-претензии.
