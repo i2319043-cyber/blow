@@ -66,6 +66,8 @@ import {
 import {
   SESSION_TTL_MS,
   configureSessionSecret,
+  sessionKeyring,
+  sessionSecretsFromEnv,
   issueSessionToken,
   safeEqual,
   tokenFromRequest,
@@ -347,7 +349,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.22.0';
+const APP_VERSION = process.env.APP_VERSION || '3.23.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -366,6 +368,11 @@ app.get('/api/v1/health', (_req, res) => {
       accessTtlMinutes: Math.round(SESSION_TTL_MS / 60000),
       refreshRotation: true,
       activeRefreshTokens: countActiveRefreshTokens(store.getRefreshTokens()),
+      /**
+       * Связка ключей подписи (v3.23): kid текущего ключа и предыдущих, которые
+       * ещё принимаются. Сами секреты наружу не отдаются никогда.
+       */
+      keys: sessionKeyring(),
     },
     /** Где считается лимит: redis (общий для инстансов) или memory (локальный). */
     rateLimit: rateLimitStats(),
@@ -1943,7 +1950,9 @@ async function main() {
     }),
   );
 
-  configureSessionSecret(store.getSessionSecret());
+  // Ротация ключа подписи (v3.23): SESSION_SECRET подписывает, SESSION_SECRET_PREVIOUS
+  // (список через запятую) ещё проверяет — смена секрета не разлогинивает всех.
+  configureSessionSecret(store.getSessionSecret(), sessionSecretsFromEnv(process.env.SESSION_SECRET_PREVIOUS));
   // Нумерация тиков продолжается во времени: номер запуска хранится в сторе.
   marketData.setBootSeq(store.getBootSeq());
   console.log(`[opciya-api] boot #${marketData.getBootSeq()} — нумерация тиков с ${marketData.getBootSeq() * 1_000_000 + 100_000}`);

@@ -127,6 +127,37 @@ export function validateConfig(env: NodeJS.ProcessEnv = process.env): ConfigIssu
     });
   }
 
+  // Связка ключей подписи (v3.23): предыдущие секреты проверяем, но не подписываем.
+  const previousRaw = (env.SESSION_SECRET_PREVIOUS || '').trim();
+  if (previousRaw) {
+    const previous = previousRaw
+      .split(/[,;\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const short = previous.filter((item) => item.length < 32);
+    if (short.length > 0) {
+      issues.push({
+        level: 'warn',
+        key: 'SESSION_SECRET_PREVIOUS',
+        message: `В SESSION_SECRET_PREVIOUS ${short.length} ключ(а) короче 32 символов — токены с ними не пройдут проверку.`,
+      });
+    }
+    if (previous.length > 3) {
+      issues.push({
+        level: 'warn',
+        key: 'SESSION_SECRET_PREVIOUS',
+        message: `В SESSION_SECRET_PREVIOUS ${previous.length} ключей — держите не больше трёх: старые пора отозвать.`,
+      });
+    }
+    if (previous.includes(secret)) {
+      issues.push({
+        level: 'warn',
+        key: 'SESSION_SECRET_PREVIOUS',
+        message: 'SESSION_SECRET_PREVIOUS совпадает с текущим SESSION_SECRET — ротации не было.',
+      });
+    }
+  }
+
   const hasCreds = hasManagerCredentials(env);
   if (production && !hasCreds) {
     const allowDemo = env.ALLOW_DEMO_MANAGER === '1';

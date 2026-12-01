@@ -10,9 +10,15 @@
  * Секрет генерируется один раз и хранится в store.json (meta.sessionSecret),
  * поэтому выданные токены живут и после перезапуска сервера.
  *
- * NB: это учебный прототип. Секрет один на инсталляцию, токен не отзывается
- * по списку — для продакшна нужен полноценный JWT/JWE + rotation, но контракт
- * (Bearer-токен вместо заголовков-претензий) уже правильный.
+ * Ротация ключа (v3.23). Раньше смена `SESSION_SECRET` мгновенно разлогинивала
+ * всех: единственный секрет был и для подписи, и для проверки. Теперь у ключа
+ * есть идентификатор (`kid` = первые 8 hex от SHA-256 секрета), он попадает в
+ * payload, а сервер держит «связку»: текущий ключ подписывает, текущий и
+ * предыдущие — проверяют. Порядок ротации без разлогина:
+ *   1) SESSION_SECRET_PREVIOUS=<старый>, SESSION_SECRET=<новый> — перезапуск;
+ *   2) через сутки (больше TTL access-токена) PREVIOUS можно убрать.
+ * Токены, выданные до v3.23, поля `kid` не имеют — для них проверка идёт по
+ * всем ключам связки, поэтому обновление сервера никого не выкидывает.
  */
 import crypto from 'node:crypto';
 
@@ -29,6 +35,8 @@ export interface SessionPayload {
   exp: number;
   /** Подтверждена ли вторая ступень (для MANAGER обязательна) */
   mfa?: boolean;
+  /** Идентификатор ключа подписи (v3.23). Нет в токенах, выданных раньше. */
+  kid?: string;
 }
 
 /**
@@ -53,10 +61,25 @@ function sign(payloadB64: string, secret: string): string {
 }
 
 let cachedSecret: string | null = null;
+let cachedPrevious: string[] = [];
 
-/** Секрет берётся из env, иначе из стора (генерируется при первом обращении). */
-export function configureSessionSecret(secret: string) {
+/**
+ * Идентификатор ключа: первые 8 hex от SHA-256 секрета. Сам секрет в токене
+ * не появляется, а по kid сервер находит нужный ключ среди связки.
+ */
+export function sessionKid(secret: string): string {
+  return crypto.createHash('sha256').update(secret).digest('hex').slice(0, 8);
+}
+
+/**
+ * Связка ключей: текущий (подписывает) и предыдущие (только проверяют).
+ * Пустые значения и дубли отбрасываются — из env список может прийти грязным.
+ */
+export function configureSessionSecret(secret: string, previous: string[] = []) {
   cachedSecret = secret;
+  cachedPrevious = previous
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0 && item !== secret);
 }
 
 function secret(): string {
@@ -65,6 +88,28 @@ function secret(): string {
     cachedSecret = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
   }
   return cachedSecret;
+}
+
+/** Все ключи, которыми можно проверить подпись: текущий первым. */
+function verificationSecrets(): string[] {
+  return [secret(), ...cachedPrevious];
+}
+
+/**
+ * Разбор `SESSION_SECRET_PREVIOUS`: список старых секретов через запятую или
+ * точку с запятой (двоеточие нельзя — секреты hex, но всё же бывают base64).
+ */
+export function sessionSecretsFromEnv(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[,;\s]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+/** Что сейчас в связке — для /health (kid не секрет). */
+export function sessionKeyring(): { kid: string; previousKids: string[] } {
+  return { kid: sessionKid(secret()), previousKids: cachedPrevious.map(sessionKid) };
 }
 
 export function issueSessionToken(
@@ -80,9 +125,11 @@ export function issueSessionToken(
     exp: now + (opts.ttlMs ?? SESSION_TTL_MS),
     ...(opts.mfa ? { mfa: true } : {}),
   };
-  const body = b64url(Buffer.from(JSON.stringify(payload), 'utf-8'));
+  const kid = sessionKid(secret());
+  const signed: SessionPayload = { ...payload, kid };
+  const body = b64url(Buffer.from(JSON.stringify(signed), 'utf-8'));
   const token = `${body}.${sign(body, secret())}`;
-  return { token, payload };
+  return { token, payload: signed };
 }
 
 /** Сравнение строк за постоянное время (для кодов доступа). */
@@ -95,7 +142,14 @@ export function safeEqual(a: string, b: string): boolean {
 
 export type VerifyResult =
   | { ok: true; payload: SessionPayload }
-  | { ok: false; reason: 'MALFORMED' | 'BAD_SIGNATURE' | 'EXPIRED' };
+  | { ok: false; reason: 'MALFORMED' | 'BAD_SIGNATURE' | 'EXPIRED' | 'UNKNOWN_KID' };
+
+function signatureMatches(body: string, sig: string, candidate: string): boolean {
+  const expected = sign(body, candidate);
+  const a = Buffer.from(sig, 'utf-8');
+  const b = Buffer.from(expected, 'utf-8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 export function verifySessionToken(token: string | undefined | null): VerifyResult {
   if (!token || typeof token !== 'string') return { ok: false, reason: 'MALFORMED' };
@@ -103,23 +157,28 @@ export function verifySessionToken(token: string | undefined | null): VerifyResu
   if (parts.length !== 2) return { ok: false, reason: 'MALFORMED' };
   const [body, sig] = parts;
 
-  const expected = sign(body, secret());
-  const a = Buffer.from(sig, 'utf-8');
-  const b = Buffer.from(expected, 'utf-8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return { ok: false, reason: 'BAD_SIGNATURE' };
-  }
-
+  let payload: SessionPayload;
   try {
-    const payload = JSON.parse(fromB64url(body).toString('utf-8')) as SessionPayload;
-    if (!payload || typeof payload.sub !== 'string' || typeof payload.exp !== 'number') {
-      return { ok: false, reason: 'MALFORMED' };
-    }
-    if (payload.exp <= Date.now()) return { ok: false, reason: 'EXPIRED' };
-    return { ok: true, payload };
+    payload = JSON.parse(fromB64url(body).toString('utf-8')) as SessionPayload;
   } catch {
     return { ok: false, reason: 'MALFORMED' };
   }
+  if (!payload || typeof payload.sub !== 'string' || typeof payload.exp !== 'number') {
+    return { ok: false, reason: 'MALFORMED' };
+  }
+
+  // Токены до v3.23 не содержат kid — проверяем всеми ключами связки.
+  // Если kid есть и такого ключа в связке нет, пробовать бессмысленно.
+  const candidates = payload.kid
+    ? verificationSecrets().filter((candidate) => sessionKid(candidate) === payload.kid)
+    : verificationSecrets();
+  if (candidates.length === 0) return { ok: false, reason: 'UNKNOWN_KID' };
+  if (!candidates.some((candidate) => signatureMatches(body, sig, candidate))) {
+    return { ok: false, reason: 'BAD_SIGNATURE' };
+  }
+
+  if (payload.exp <= Date.now()) return { ok: false, reason: 'EXPIRED' };
+  return { ok: true, payload };
 }
 
 /**

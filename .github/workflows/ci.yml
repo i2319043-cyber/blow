@@ -131,6 +131,11 @@ jobs:
           bash -n deploy/bootstrap.sh
           node --check scripts/gen-vapid.mjs
           node --check scripts/gen-manager-credentials.mjs
+          node --check scripts/rotate-session-secret.mjs
+          # Ротация ключа: новый секрет — 64 hex-символа
+          node scripts/rotate-session-secret.mjs > rot.out
+          grep -Eq '^SESSION_SECRET=[0-9a-f]{64}$' rot.out
+          echo "Ротация ключа: формат верный"
           # Генератор VAPID должен выдавать ключи нужной длины (65 и 32 байта в base64url)
           node scripts/gen-vapid.mjs 'mailto:ci@example.com' > vapid.out
           pub=$(sed -n 's/^VAPID_PUBLIC_KEY=//p' vapid.out)
