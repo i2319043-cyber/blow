@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { SqliteStore } from './db.js';
 import type { RefreshRecord } from './refreshTokens.js';
 import type { PushSubscriptionRecord } from './push.js';
+import type { FcmTokenRecord } from './fcm.js';
 import {
   checkInvite,
   generateInviteCode,
@@ -90,6 +91,11 @@ interface PersistedData {
      * миграции схемы, а объём — единицы записей на пользователя.
      */
     pushSubscriptions?: PushSubscriptionRecord[];
+    /**
+     * Токены FCM для APK (v3.22). Web Push и FCM — разные каналы: в браузере
+     * работает первый, в установленном приложении (WebView) — только второй.
+     */
+    fcmTokens?: FcmTokenRecord[];
   };
 }
 
@@ -485,6 +491,50 @@ export class AppStore {
     return invite;
   }
 
+  // ---------- FCM для APK (v3.22) ----------
+
+  public listFcmTokens(userId?: string): FcmTokenRecord[] {
+    const all = this.data.meta?.fcmTokens ?? [];
+    return userId ? all.filter((item) => item.userId === userId) : [...all];
+  }
+
+  /** Один токен — одна запись: повторная регистрация обновляет владельца. */
+  public upsertFcmToken(record: FcmTokenRecord): void {
+    const rest = (this.data.meta?.fcmTokens ?? []).filter((item) => item.token !== record.token);
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), fcmTokens: [...rest, record] };
+    this.scheduleSave();
+  }
+
+  public removeFcmToken(token: string): boolean {
+    const all = this.data.meta?.fcmTokens ?? [];
+    const next = all.filter((item) => item.token !== token);
+    if (next.length === all.length) return false;
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), fcmTokens: next };
+    this.scheduleSave();
+    return true;
+  }
+
+  public patchFcmToken(token: string, patch: Partial<FcmTokenRecord>): void {
+    const all = this.data.meta?.fcmTokens ?? [];
+    const index = all.findIndex((item) => item.token === token);
+    if (index < 0) return;
+    const next = [...all];
+    next[index] = { ...next[index], ...patch, token: next[index].token, userId: next[index].userId };
+    this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), fcmTokens: next };
+    this.scheduleSave();
+  }
+
+  public deleteFcmTokensForUser(userId: string): number {
+    const all = this.data.meta?.fcmTokens ?? [];
+    const next = all.filter((item) => item.userId !== userId);
+    const removed = all.length - next.length;
+    if (removed > 0) {
+      this.data.meta = { ...(this.data.meta ?? { bootSeq: 1 }), fcmTokens: next };
+      this.scheduleSave();
+    }
+    return removed;
+  }
+
   // ---------- Web Push (v3.19) ----------
 
   /** Подписи устройств: все или конкретного пользователя. */
@@ -606,6 +656,13 @@ export class AppStore {
       this.data.meta = {
         ...(this.data.meta ?? { bootSeq: 1 }),
         pushSubscriptions: subs.filter((item) => item.userId !== user.id),
+      };
+    }
+    const fcm = this.data.meta?.fcmTokens ?? [];
+    if (fcm.some((item) => item.userId === user.id)) {
+      this.data.meta = {
+        ...(this.data.meta ?? { bootSeq: 1 }),
+        fcmTokens: fcm.filter((item) => item.userId !== user.id),
       };
     }
     this.scheduleSave();

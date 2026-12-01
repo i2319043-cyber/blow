@@ -1,6 +1,6 @@
 {
   "name": "opciya-client-app",
-  "version": "3.21.0",
+  "version": "3.22.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,6 +23,7 @@
     "@capacitor/app": "^7.1.2",
     "@capacitor/core": "^7.6.11",
     "@capacitor/haptics": "^7.0.5",
+    "@capacitor/push-notifications": "^7.0.7",
     "@capacitor/status-bar": "^7.0.6",
     "cors": "^2.8.5",
     "express": "^5.1.0",

@@ -120,6 +120,65 @@ issuer `Опция`, аккаунт `boss`, тип «по времени», 6 ц
 
 ---
 
+## Уведомления в APK (FCM, v3.22, необязательно)
+
+В браузере и PWA уведомления идут через Web Push (VAPID, настраивается скриптом выше).
+В установленном APK WebView не умеет Push API, поэтому там нужен второй канал — Firebase
+Cloud Messaging. Без него всё работает, просто в APK нет уведомлений.
+
+Нужны две вещи: `google-services.json` в сборке APK (см. `ANDROID_APK.md`, раздел
+«Как включить FCM в APK») и сервисный аккаунт на сервере.
+
+**Серверный ключ.** Firebase → ⚙ Project settings → Service accounts → Generate new private key.
+Получится JSON. На сервере его кладут в `deploy/.env` одной из двух форм:
+
+```bash
+# Вариант А (лучше для контейнера): JSON одной строкой через base64
+cd /opt/opciya/deploy
+base64 -w0 /root/fcm.json          # скопировать вывод целиком
+nano .env                          # FCM_SERVICE_ACCOUNT_JSON=<вставка>
+docker compose up -d api           # перезапуск без пересборки
+```
+
+```bash
+# Вариант Б: файл рядом с .env (тогда раскомментировать строку в .env)
+mv /root/fcm.json /opt/opciya/deploy/fcm.json
+chmod 600 /opt/opciya/deploy/fcm.json
+# в .env: FCM_SERVICE_ACCOUNT_FILE=/run/secrets/fcm.json — путь ВНУТРИ контейнера,
+# поэтому файл нужно смонтировать (см. примечание ниже)
+```
+
+Примечание: контейнер `api` видит только свои тома, поэтому путь из хоста сам по себе не
+работает. Для варианта Б добавьте в `deploy/docker-compose.yml` в сервис `api` строку
+`- /opt/opciya/deploy/fcm.json:/run/secrets/fcm.json:ro` в секцию `volumes` и укажите в `.env`
+`FCM_SERVICE_ACCOUNT_FILE=/run/secrets/fcm.json`. Вариант А (base64) этого не требует —
+поэтому на телефоне проще он.
+
+**Проверка.**
+
+```bash
+curl -s https://<домен>/api/v1/health | grep -o '"fcm":{[^}]*}'
+# ожидаем: "fcm":{"enabled":true,"projectId":"<ваш-проект>"}
+
+docker compose logs api | grep -i fcm     # при старте пишется состояние канала
+```
+
+Дальше: открыть приложение на телефоне → Кабинет → «Push в приложении (FCM)» → включить →
+«Проверить». Тестовое уведомление уходит в оба канала и возвращает, сколько доставок прошло
+(`fcmDelivery` в ответе `/api/v1/push/test`).
+
+**Если не приходит:**
+
+- `fcm.enabled: false` — сервер не увидел ключ: проверьте имя переменной и что `.env`
+  перечитан (`docker compose up -d api`), а JSON не обрезан при копировании.
+- `enabled: true`, но 403 `FCM_DISABLED` в ответе на включение — тот же ключ, но сервис
+  не смог разобрать private key: перегенерируйте JSON в Firebase.
+- Ошибка отправки `SENDER_ID_MISMATCH`/`UNREGISTERED` — APK собран с чужим
+  `google-services.json` (другой проект Firebase) или приложение переустановлено.
+  Пересоберите APK с секретом `GOOGLE_SERVICES_JSON` из того же проекта.
+- Уведомление приходит только при открытом приложении — на части прошивок (Xiaomi, Huawei,
+  Samsung) нужно разрешить «Автозапуск» и снять оптимизацию батареи для «Опции».
+
 ## Обслуживание
 
 ```bash

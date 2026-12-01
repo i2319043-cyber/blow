@@ -27,6 +27,9 @@ coverage/
 *.key
 
 # Приватный ключ подписи APK и рабочие файлы его генерации — НИКОГДА в git
+# Firebase: google-services.json содержит ключ проекта, в репозиторий не попадает
+google-services.json
+**/google-services.json
 .keystore-work/
 *.keystore
 *.p12

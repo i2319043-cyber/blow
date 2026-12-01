@@ -52,6 +52,20 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: FCM для APK (если настроен)
+        # Секрет необязателен: без него APK собирается без push (Кабинет честно
+        # сообщает, что уведомления — только в браузерной версии).
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
+            echo "::notice::GOOGLE_SERVICES_JSON не задан — APK без FCM-уведомлений"
+            exit 0
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          python3 scripts/patch-android-fcm.py android
+
       - name: Gradle assembleDebug
         run: |
           cd android
@@ -92,6 +106,7 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
     steps:
       - uses: actions/checkout@v4
 
@@ -140,6 +155,14 @@ jobs:
           set -euo pipefail
           npx cap add android
           npx cap sync android
+
+          # FCM: файл появляется только при наличии секрета GOOGLE_SERVICES_JSON
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            python3 scripts/patch-android-fcm.py android
+          else
+            echo "::notice::APK без FCM: секрет GOOGLE_SERVICES_JSON не задан"
+          fi
 
           ALIAS="${KEY_ALIAS:-opciya}"
           KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"

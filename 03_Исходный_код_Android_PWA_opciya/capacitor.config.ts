@@ -14,7 +14,18 @@
  *   @capacitor/haptics    — виброотклик, т.к. navigator.vibrate в WebView нет;
  *   @capacitor/app        — системная кнопка «Назад»: закрыть меню/модалку,
  *                           вернуться на график, и только потом свернуть APK.
- * В браузере и в PWA все три вызова — no-op (проверка isNativePlatform()),
+ *   @capacitor/push-notifications (v3.22) — FCM-уведомления в APK: в WebView
+ *                           нет Push API, поэтому Web Push в установленном
+ *                           приложении молчит, а FCM работает. Плагин регистрирует
+ *                           устройство и отдаёт токен в src/utils/nativePush.ts.
+ *
+ * FCM включается только при наличии android/app/google-services.json
+ * (владелец создаёт его в консоли Firebase: Project settings → Your apps →
+ * Android → google-services.json) и запуска scripts/patch-android-fcm.py —
+ * он подключает плагин google-services в Gradle. Без файла APK собирается
+ * как раньше, просто без пуш-уведомлений.
+ *
+ * В браузере и в PWA все нативные вызовы — no-op (проверка isNativePlatform()),
  * поэтому один и тот же бандл обслуживает веб и APK.
  */
 import type { CapacitorConfig } from '@capacitor/cli';

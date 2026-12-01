@@ -7,6 +7,12 @@ import {
 } from '../utils/notifications';
 import { useWebPush } from '../pwa/useWebPush';
 import {
+  disableNativePush,
+  enableNativePush,
+  isNativePushAvailable,
+  nativePushEnabledLocally,
+} from '../utils/nativePush';
+import {
   User,
   RotateCcw,
   ShieldCheck,
@@ -115,7 +121,32 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
 
   // Web Push (v3.19): подписка на уведомления при закрытом приложении.
   const push = useWebPush();
+  // FCM в APK (v3.22): отдельный канал, потому что Push API в WebView нет.
+  const nativePushAvailable = isNativePushAvailable();
+  const [nativePushOn, setNativePushOn] = useState(() => nativePushEnabledLocally());
+  const [nativePushBusy, setNativePushBusy] = useState(false);
   const [pushBusyLocal, setPushBusyLocal] = useState(false);
+
+  const handleNativePushToggle = async () => {
+    setNativePushBusy(true);
+    try {
+      if (nativePushOn) {
+        await disableNativePush();
+        setNativePushOn(false);
+        onNotify('Push в приложении выключен', 'info');
+      } else {
+        const result = await enableNativePush();
+        if (result.ok) {
+          setNativePushOn(true);
+          onNotify('Push в приложении включён', 'ok');
+        } else {
+          onNotify(result.error || 'Не удалось включить push', 'err');
+        }
+      }
+    } finally {
+      setNativePushBusy(false);
+    }
+  };
 
   const handlePushTest = async () => {
     setPushBusyLocal(true);
@@ -721,11 +752,43 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
           Уведомления на телефон
         </div>
 
-        {!push.supported ? (
+        {nativePushAvailable ? (
+          <>
+            <p className="text-[10.5px] text-slate-500 leading-relaxed">
+              В приложении уведомления идут через Firebase (FCM). Разрешение выдаётся один раз,
+              отключить можно здесь же.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleNativePushToggle()}
+              disabled={nativePushBusy}
+              className="w-full flex items-center justify-between bg-[#0B1120] border border-slate-800 rounded-xl px-3 py-2 text-xs cursor-pointer disabled:opacity-60"
+            >
+              <span className="flex items-center gap-2 text-slate-200 font-semibold">
+                <Bell className="w-3.5 h-3.5 text-amber-300" />
+                Push в приложении (FCM)
+              </span>
+              <span
+                className={`text-[11px] font-bold ${nativePushOn ? 'text-emerald-400' : 'text-slate-500'}`}
+              >
+                {nativePushBusy ? '…' : nativePushOn ? 'ВКЛ' : 'ВЫКЛ'}
+              </span>
+            </button>
+            {nativePushOn && (
+              <button
+                type="button"
+                onClick={() => void handlePushTest()}
+                disabled={pushBusyLocal || push.busy}
+                className="w-full py-2 rounded-xl bg-[#0B1120] hover:bg-[#1B2640] border border-slate-700 text-[11px] font-bold text-slate-300 cursor-pointer disabled:opacity-60"
+              >
+                {pushBusyLocal ? 'Отправляем…' : 'Проверить уведомление'}
+              </button>
+            )}
+          </>
+        ) : !push.supported ? (
           <p className="text-[10.5px] text-slate-500 leading-relaxed">
-            Этот экран не поддерживает push: в APK (WebView) нужен канал FCM, которого нет в
-            учебной сборке. Откройте приложение в браузере телефона (Chrome) и установите как
-            PWA — тогда уведомления придут даже при закрытой вкладке.
+            Этот браузер не поддерживает push. В Chrome на Android уведомления работают — откройте
+            приложение в нём и добавьте на главный экран.
           </p>
         ) : !push.serverEnabled ? (
           <p className="text-[10.5px] text-amber-300/80 leading-relaxed">

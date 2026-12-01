@@ -1,6 +1,7 @@
 import {
   AdminAuditEntry,
   Candle,
+  FcmDeviceInfo,
   ChatAttachment,
   ChatMessage,
   ManagerInvite,
@@ -10,6 +11,7 @@ import {
   PushConfigResponse,
   PushDeliveryResult,
   PushSubscriptionInfo,
+  PushTestResponse,
   PushTopic,
   CorridorQuote,
   Direction,
@@ -742,7 +744,12 @@ export const api = {
   pushConfig: () => apiFetch<PushConfigResponse>('/api/v1/push/config'),
 
   pushSubscriptions: () =>
-    apiFetch<{ enabled: boolean; subscriptions: PushSubscriptionInfo[] }>('/api/v1/push/subscriptions'),
+    apiFetch<{
+      enabled: boolean;
+      subscriptions: PushSubscriptionInfo[];
+      fcmEnabled?: boolean;
+      fcmDevices?: FcmDeviceInfo[];
+    }>('/api/v1/push/subscriptions'),
 
   pushSubscribe: (body: {
     endpoint: string;
@@ -763,9 +770,22 @@ export const api = {
 
   /** Тестовое уведомление на подключённые устройства этого пользователя. */
   pushTest: () =>
-    apiFetch<{ delivery: PushDeliveryResult; devices: number }>('/api/v1/push/test', {
+    apiFetch<PushTestResponse>('/api/v1/push/test', {
       method: 'POST',
       body: JSON.stringify({}),
+    }),
+
+  /** FCM-токен из APK (v3.22): регистрация и снятие. */
+  pushFcmRegister: (body: { token: string; platform?: string; deviceName?: string }) =>
+    apiFetch<{ devices: number; platform: string }>('/api/v1/push/fcm/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  pushFcmUnregister: (token: string) =>
+    apiFetch<{ removed: boolean }>('/api/v1/push/fcm/unregister', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
     }),
 
   managerToggleBlock: async (userId: string, status: 'ACTIVE' | 'BLOCKED', reason: string) => {

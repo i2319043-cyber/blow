@@ -40,6 +40,7 @@ import { ToastItem, ToastLayer } from './components/ToastLayer';
 import { EducationModal } from './components/EducationModal';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useServiceWorkerUpdate } from './pwa/useServiceWorkerUpdate';
+import { listenNotificationTaps, refreshNativePushToken } from './utils/nativePush';
 import { bindAndroidBackButton, isNative, syncStatusBar } from './utils/native';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { playSound } from './utils/sound';
@@ -65,6 +66,17 @@ export const App: React.FC = () => {
   );
   const [androidFrame, setAndroidFrame] = useState<boolean>(true);
   // Стартовая вкладка: ?tab=… из manifest.shortcuts (PWA-ярлыки) или «График»
+  // APK: тап по FCM-уведомлению открывает нужный экран, а токен FCM мог
+  // смениться после переустановки/очистки данных — перерегистрируем на старте.
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    void listenNotificationTaps().then((off) => {
+      dispose = off;
+    });
+    void refreshNativePushToken();
+    return () => dispose?.();
+  }, []);
+
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     const fromUrl = new URLSearchParams(window.location.search).get('tab');
     const allowed: NavTab[] = ['chart', 'signals', 'history', 'chat', 'cabinet'];

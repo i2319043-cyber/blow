@@ -25,6 +25,7 @@ import { isSettlementLate, resolveOutcome, settlementMaxDelayMs } from './settle
 import { signalEngine } from './signalEngine.js';
 import { store } from './store.js';
 import { PUSH_TOPICS, PushService, readPushConfig, type SubscriptionInput } from './push.js';
+import { FcmService, readFcmConfig, type FcmNotification } from './fcm.js';
 import { rateLimit, rateLimitStats } from './rateLimit.js';
 import { formatIssues, hasErrors, readConfig, validateConfig } from './config.js';
 import { accessLog } from './accessLog.js';
@@ -52,6 +53,8 @@ import {
   managerSessionSchema,
   registerSchema,
   refreshTokenSchema,
+  fcmRegisterSchema,
+  fcmUnregisterSchema,
   managerStatusSchema,
   pushSubscribeSchema,
   pushTestSchema,
@@ -93,6 +96,20 @@ const PRODUCTION_MODE = CONFIG.production;
  */
 const PUSH_CONFIG = readPushConfig(process.env, { generateEphemeral: !CONFIG.production });
 const pushService = new PushService({ config: PUSH_CONFIG, store });
+
+/**
+ * FCM — канал для установленного APK (v3.22). Web Push в WebView не работает,
+ * поэтому уведомления в приложении доставляет Firebase. Конфигурация
+ * необязательна: без сервисного аккаунта канал выключен, APK живёт как раньше.
+ */
+const FCM_CONFIG = readFcmConfig(process.env);
+const fcmService = new FcmService({ config: FCM_CONFIG, store });
+
+if (fcmService.enabled) {
+  console.log(`[fcm] включён: проект ${FCM_CONFIG.projectId}`);
+} else {
+  console.warn(`[fcm] выключен: ${FCM_CONFIG.disabledReason}`);
+}
 
 if (!pushService.enabled) {
   console.warn(`[push] выключен: ${PUSH_CONFIG.disabledReason}`);
@@ -283,6 +300,27 @@ function broadcastToUser(userId: string, payload: unknown) {
   }
 }
 
+/**
+ * Уведомление пользователя по всем доступным каналам: Web Push (браузер) и
+ * FCM (APK). Каналы независимы — падение одного не должно мешать другому,
+ * поэтому ошибки только логируются. Вызов не ждём (`void`): ответ API не
+ * должен зависеть от доступности Google.
+ */
+function notifyUser(userId: string, notification: FcmNotification) {
+  void pushService
+    .sendToUser(userId, {
+      title: notification.title,
+      body: notification.body,
+      url: notification.url,
+      tag: notification.tag,
+      kind: notification.kind,
+    })
+    .catch((error) => console.warn('[push]', (error as Error).message));
+  void fcmService
+    .sendToUser(userId, notification)
+    .catch((error) => console.warn('[fcm]', (error as Error).message));
+}
+
 function getSystemStatus(): SystemStatus {
   return {
     feedMode: marketData.feedMode,
@@ -309,7 +347,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.21.0';
+const APP_VERSION = process.env.APP_VERSION || '3.22.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -335,6 +373,8 @@ app.get('/api/v1/health', (_req, res) => {
     managerAuth: CONFIG.managerAuth,
     /** Web Push: включён ли канал уведомлений и откуда взяты VAPID-ключи. */
     push: { enabled: pushService.enabled, ephemeral: pushService.ephemeral },
+    /** FCM: канал для APK. Включён только при наличии сервисного аккаунта. */
+    fcm: { enabled: fcmService.enabled, projectId: fcmService.enabled ? fcmService.projectId : null },
     node: process.version,
   });
 });
@@ -1053,6 +1093,7 @@ app.get('/api/v1/account/export.json', (req, res) => {
     sessions: store.getSessions(userId),
     chat: store.getChatMessages(userId),
     pushSubscriptions: pushService.list(userId),
+    fcmDevices: fcmService.list(userId),
   };
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="opciya-${userId}.json"`);
@@ -1296,7 +1337,13 @@ app.get('/api/v1/push/subscriptions', (req, res) => {
   const userId = resolveUserId(req);
   // 152-ФЗ: отдаём только метаданные (когда подключено, какие темы включены),
   // без endpoint и ключей — они не нужны интерфейсу.
-  res.json({ enabled: pushService.enabled, subscriptions: pushService.list(userId) });
+  res.json({
+    enabled: pushService.enabled,
+    subscriptions: pushService.list(userId),
+    // FCM: устройства из APK. Токены наружу не отдаём — только метаданные.
+    fcmEnabled: fcmService.enabled,
+    fcmDevices: fcmService.list(userId),
+  });
 });
 
 app.post('/api/v1/push/subscribe', limitPush, validateBody(pushSubscribeSchema), (req, res) => {
@@ -1321,6 +1368,41 @@ app.post('/api/v1/push/subscribe', limitPush, validateBody(pushSubscribeSchema),
   });
 });
 
+/**
+ * Регистрация FCM-токена из APK (v3.22).
+ *
+ * Токен выдаёт нативный плагин @capacitor/push-notifications; приложение
+ * отправляет его сюда после согласия пользователя. Токен — не секрет, но он
+ * позволяет слать уведомления на устройство, поэтому принимаем только от
+ * владельца сессии и не отдаём в списках.
+ */
+app.post('/api/v1/push/fcm/register', limitPush, validateBody(fcmRegisterSchema), (req, res) => {
+  const userId = resolveUserId(req);
+  const user = store.getUser(userId);
+  if (!user) {
+    res.status(404).json({ error: 'NOT_FOUND' });
+    return;
+  }
+  if (user.deletedAt || user.status === 'BLOCKED') {
+    res.status(403).json({ error: 'ACCOUNT_BLOCKED', message: 'Уведомления недоступны для заблокированного аккаунта.' });
+    return;
+  }
+  const body = req.body as { token: string; platform?: string; deviceName?: string };
+  const result = fcmService.register(userId, body);
+  if (!result.ok) {
+    const status = result.error === 'FCM_DISABLED' ? 503 : 400;
+    res.status(status).json({ error: result.error });
+    return;
+  }
+  res.status(201).json({ devices: fcmService.list(userId).length, platform: result.record.platform });
+});
+
+app.post('/api/v1/push/fcm/unregister', limitPush, validateBody(fcmUnregisterSchema), (req, res) => {
+  const userId = resolveUserId(req);
+  const { token } = req.body as { token: string };
+  res.json({ removed: fcmService.unregister(userId, token) });
+});
+
 app.post('/api/v1/push/unsubscribe', limitPush, validateBody(pushUnsubscribeSchema), (req, res) => {
   const userId = resolveUserId(req);
   const { endpoint } = req.body as { endpoint: string };
@@ -1339,14 +1421,23 @@ app.post('/api/v1/push/test', limitPush, validateBody(pushTestSchema), async (re
     res.status(404).json({ error: 'NOT_FOUND' });
     return;
   }
-  const result = await pushService.sendToUser(userId, {
+  const payload = {
     title: 'Опция · проверка связи',
     body: 'Уведомления работают. Здесь появятся ответы руководителя и события аккаунта.',
     url: '/?tab=cabinet',
     tag: 'opciya-test',
-    kind: 'test',
+    kind: 'test' as const,
+  };
+  const [result, fcmResult] = await Promise.all([
+    pushService.sendToUser(userId, payload),
+    fcmService.sendToUser(userId, payload),
+  ]);
+  res.json({
+    delivery: result,
+    devices: pushService.list(userId).length,
+    fcmDelivery: fcmResult,
+    fcmDevices: fcmService.list(userId).length,
   });
-  res.json({ delivery: result, devices: pushService.list(userId).length });
 });
 
 app.get('/api/v1/manager/users', requireManagerAuth, (_req, res) => {
@@ -1418,15 +1509,13 @@ app.patch('/api/v1/manager/users/:id/status', requireManagerAuth, validateBody(m
   }
   broadcastToUser(updated.id, { ch: 'account:status', user: updated });
   if (status === 'BLOCKED') {
-    void pushService
-      .sendToUser(updated.id, {
-        title: 'Опция · доступ приостановлен',
-        body: `Причина: ${reason.trim().slice(0, 120)}`,
-        url: '/?tab=cabinet',
-        tag: 'opciya-security',
-        kind: 'security',
-      })
-      .catch((error) => console.warn('[push] security:', (error as Error).message));
+    notifyUser(updated.id, {
+      title: 'Опция · доступ приостановлен',
+      body: `Причина: ${reason.trim().slice(0, 120)}`,
+      url: '/?tab=cabinet',
+      tag: 'opciya-security',
+      kind: 'security',
+    });
   }
   res.json({ user: updated });
 });
@@ -1451,17 +1540,15 @@ app.post('/api/v1/manager/chats/:userId/messages', requireManagerAuth, validateB
   store.appendAudit('mgr-001', 'Руководитель проекта', 'CHAT_REPLY', targetUserId, 'Ответ в чате через Manager API');
   broadcastToUser(targetUserId, { ch: 'chat:thread', event: 'MESSAGE_NEW', message: msg });
   broadcastToUser(targetUserId, { ch: 'chat:thread', event: 'MESSAGES_READ', readerRole: 'MANAGER', threadUserId: targetUserId });
-  // Push — для случая, когда приложение закрыто и WS-соединения нет.
+  // Push/FCM — для случая, когда приложение закрыто и WS-соединения нет.
   // Не ждём доставки: ответ руководителю не должен зависеть от push-сервиса.
-  void pushService
-    .sendToUser(targetUserId, {
-      title: 'Опция · руководитель ответил',
-      body: bodyText.trim().slice(0, 140),
-      url: '/?tab=chat',
-      tag: 'opciya-chat',
-      kind: 'chat',
-    })
-    .catch((error) => console.warn('[push] chat:', (error as Error).message));
+  notifyUser(targetUserId, {
+    title: 'Опция · руководитель ответил',
+    body: bodyText.trim().slice(0, 140),
+    url: '/?tab=chat',
+    tag: 'opciya-chat',
+    kind: 'chat',
+  });
   res.status(201).json({ message: msg });
 });
 

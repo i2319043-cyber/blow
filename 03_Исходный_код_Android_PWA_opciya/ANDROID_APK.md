@@ -26,7 +26,9 @@
 - `@capacitor/core`, `@capacitor/android`, `@capacitor/cli`;
 - `@capacitor/status-bar` — цвет строки состояния под тему, без overlay;
 - `@capacitor/haptics` — виброотклик (в WebView `navigator.vibrate` нет);
-- `@capacitor/app` — системная кнопка «Назад».
+- `@capacitor/app` — системная кнопка «Назад»;
+- `@capacitor/push-notifications` — FCM-уведомления в APK (v3.22, работает при наличии
+  `google-services.json`, см. раздел «Уведомления: PWA vs APK»).
 
 Поведение кнопки «Назад» (`bindAndroidBackButton`): сначала закрывается меню/модалка/настройка PIN,
 затем возврат на вкладку «График», и только на графике — сворачивание приложения (`App.minimizeApp()`),
@@ -50,7 +52,8 @@ cd android && ./gradlew assembleDebug   # apk в android/app/build/outputs/apk/d
 Готовые npm-скрипты: `npm run cap:sync` (build + cap sync), `npm run cap:open`.
 
 Проверено в песочнице: `npx cap add android` на копии проекта успешно создаёт платформу
-и подхватывает ровно три плагина (`app@7.1.2`, `haptics@7.0.5`, `status-bar@7.0.6`).
+и подхватывает плагины (`app@7.1.2`, `haptics@7.0.5`, `status-bar@7.0.6`,
+`push-notifications@7.0.7`).
 Сама Gradle-сборка APK здесь не выполнялась — нет Android SDK, это шаг на машине разработчика.
 
 ## Release-подпись (v3.18)
@@ -190,15 +193,53 @@ Keystore можно создать прямо на телефоне: JDK ест�
 - Папка `android/` не хранится в git: её содержимое генерируется `cap add android` и должно
   пересобираться после смены плагинов.
 
-## Уведомления: PWA vs APK (v3.19)
+## Уведомления: PWA vs APK (v3.19, канал FCM — v3.22)
 
-- **PWA в браузере** (Chrome на Android, Safari на iOS 16.4+ с «Добавить на экран Домой») —
-  Web Push работает: уведомления приходят при закрытой вкладке. Включается в Кабинете →
-  «Уведомления на телефон».
-- **APK (Capacitor)** — Push API в WebView отсутствует, поэтому раздел в Кабинете честно
-  сообщает об этом. Для уведомлений в APK нужен отдельный канал FCM, его в сборке нет.
-- Серверу для push нужны `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` (`npm run push:vapid`),
-  см. README §27 и `deploy/README.md`.
+Два независимых канала; оба живут в одном сервере, и включённый не мешает другому.
+
+| Где «Опция» | Канал | Что нужно |
+| --- | --- | --- |
+| Браузер / PWA (Chrome на Android, Safari 16.4+ «Добавить на экран Домой») | Web Push (VAPID) | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` на сервере |
+| Установленный APK (Capacitor WebView) | FCM (Firebase) | сервисный аккаунт Firebase на сервере + `google-services.json` в сборке |
+
+- В Кабинете включается **одна** галочка «Уведомления», а сервер шлёт в оба канала сразу:
+  в браузере приходят Web Push, в приложении — FCM. Если канал не настроен, галочка честно
+  пишет, что именно не работает, и предлагает кнопку «Проверить» для настроенного.
+- Web Push в WebView не существует (там нет Push API), поэтому APK без FCM остаётся без
+  уведомлений — это не ошибка сборки, а отсутствие ключей Firebase.
+- Токен устройства — секрет: в API он не отдаётся, в выгрузке 152-ФЗ показываются только
+  платформа, имя устройства и даты.
+
+### Как включить FCM в APK (v3.22)
+
+Всё делается с телефона в браузере, ПК не нужен. Firebase бесплатен для такого объёма.
+
+1. **Проект Firebase.** [console.firebase.google.com](https://console.firebase.google.com) →
+   «Создать проект» (имя любое, Google Analytics можно отключить).
+2. **Android-приложение.** В проекте → «Добавить приложение» → Android →
+   package name **`ru.opciya.trainer`** (ровно как `appId` в `capacitor.config.ts`,
+   иначе FCM не найдёт приложение) → «Зарегистрировать».
+3. **`google-services.json`.** Скачать файл, который предложит консоль. Он содержит
+   публичный идентификатор проекта — не серверный ключ, но в git его всё равно не кладём
+   (`.gitignore` уже исключает `google-services.json`).
+4. **Секрет для сборки.** GitHub → репозиторий → Settings → Secrets and variables → Actions →
+   `GOOGLE_SERVICES_JSON` = **содержимое файла целиком** (не base64, не путь), вставить как есть.
+   С телефона удобно через `gh`: `gh secret set GOOGLE_SERVICES_JSON < google-services.json`.
+5. **Пересобрать APK.** Actions → «Build Android APK» → Run workflow (или `git push`).
+   Шаг «FCM для APK» запишет файл в `android/app/` и запустит
+   `scripts/patch-android-fcm.py`, который подключит плагин `com.google.gms:google-services`
+   к Gradle. Без секрета этот шаг печатает notice и просто пропускается.
+6. **Серверный ключ.** В Firebase → ⚙ Project settings → Service accounts →
+   «Generate new private key» → скачается JSON сервисного аккаунта. Его содержимое нужно
+   серверу в `FCM_SERVICE_ACCOUNT_JSON` (JSON одной строкой **или base64** от него) либо
+   путь к файлу в `FCM_SERVICE_ACCOUNT_FILE`. Подробности — `deploy/MOBILE_DEPLOY.md`,
+   раздел «Уведомления в APK».
+7. **Проверка.** Открыть приложение → Кабинет → «Push в приложении (FCM)» → включить →
+   «Проверить». Уведомление приходит даже если приложение свёрнуто. Если нет — смотреть
+   `GET /api/v1/health` → `fcm.enabled` и `docker compose logs api | grep fcm`.
+
+Чего FCM не делает: не отправляет уведомления, пока сервер не знает токен (то есть пока
+приложение хотя бы раз не открыли после установки), и не работает без сети у устройства.
 
 ## Если `Gradle assembleRelease` упал, а сборка раньше проходила
 

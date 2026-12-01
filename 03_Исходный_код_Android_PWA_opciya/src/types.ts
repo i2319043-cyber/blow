@@ -308,6 +308,23 @@ export interface ManagerUserOverview {
   apiContractNote?: string;
 }
 
+/** Устройство APK с FCM-токеном (v3.22): токен наружу не отдаётся. */
+export interface FcmDeviceInfo {
+  platform: string;
+  deviceName: string;
+  createdAt: number;
+  lastSuccessAt: number;
+  failCount: number;
+}
+
+/** Что вернул /push/test по каналам. */
+export interface PushTestResponse {
+  delivery: PushDeliveryResult;
+  devices: number;
+  fcmDelivery?: { sent: number; failed: number; received?: number; removed: number; skipped?: string };
+  fcmDevices?: number;
+}
+
 /** Инвайт-код в интерфейсе руководителя (v3.19). */
 export interface ManagerInvite {
   code: string;

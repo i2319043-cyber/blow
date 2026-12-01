@@ -54,6 +54,12 @@ docker compose -f deploy/docker-compose.yml up -d --build
 `publicKey`. Дальше пользователь в Кабинете включает «Push на это устройство» и жмёт
 «Проверить уведомление».
 
+**Установленный APK** — отдельный канал: в WebView нет Push API, поэтому уведомления в
+приложении идут через Firebase (FCM, v3.22). Нужен сервисный аккаунт Firebase в
+`FCM_SERVICE_ACCOUNT_JSON` (JSON одной строкой или base64) и `google-services.json` в сборке
+APK. Пошагово — `MOBILE_DEPLOY.md`, раздел «Уведомления в APK (FCM)». Без ключей канал молчит,
+а сборка APK и Web Push продолжают работать.
+
 Ограничения, которые нужно знать заранее:
 
 - **APK (Capacitor)**: Push API в WebView нет — в приложении раздел честно сообщает об этом.
@@ -226,6 +232,7 @@ openssl x509 -req -in manager.csr -CA manager-ca.crt -CAkey manager-ca.key -CAcr
 - [ ] `SESSION_SECRET` — 32+ случайных байта, файл с правами 600
 - [ ] `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` — пара из `npm run push:vapid`, `VAPID_SUBJECT` — свой контакт
 - [ ] `MANAGER_DEMO_CODE` заменён, вход руководителя ограничен
+- [ ] (по желанию) `FCM_SERVICE_ACCOUNT_JSON` — если нужны уведомления в APK
 - [ ] `STORE_SAVE_DEBOUNCE_MS=2000` (для ~1000 пользователей)
 - [ ] `RATE_LIMIT_AUTH_MAX` поднят под CGNAT (60 и выше)
 - [ ] TLS-сертификат выпущен, HSTS включён

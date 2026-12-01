@@ -103,6 +103,17 @@ export const pushUnsubscribeSchema = z.object({
   endpoint: z.string().trim().min(10).max(1000),
 });
 
+/** Регистрация FCM-токена из APK (v3.22). */
+export const fcmRegisterSchema = z.object({
+  token: z.string().trim().min(80).max(4096),
+  platform: z.string().trim().max(32).optional(),
+  deviceName: z.string().trim().max(100).optional(),
+});
+
+export const fcmUnregisterSchema = z.object({
+  token: z.string().trim().min(80).max(4096),
+});
+
 /** Тестовое уведомление: тело пустое, всё содержимое формирует сервер. */
 export const pushTestSchema = z.object({}).strip();
 
