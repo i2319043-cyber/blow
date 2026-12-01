@@ -12,7 +12,13 @@
  *  • отправка не должна сама вызывать ошибки — всё в try/catch.
  */
 
-const ENDPOINT = '/api/v1/client-errors';
+import { apiUrl, readApiBase } from './apiBase';
+
+/**
+ * Адрес отчётов об ошибках. В APK относительный путь вёл бы на https://localhost,
+ * то есть ошибки с телефонов терялись бы молча.
+ */
+const ENDPOINT = apiUrl(readApiBase(import.meta.env?.VITE_API_BASE), '/api/v1/client-errors');
 const MAX_PER_SESSION = 20;
 
 const seen = new Set<string>();

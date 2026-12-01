@@ -45,7 +45,20 @@ jobs:
         run: npm ci
 
       - name: Сборка веб-бандла
-        run: npm run build
+        # VITE_API_BASE — адрес сервера, к которому будет ходить APK (v3.30).
+        # Задаётся переменной репозитория OPCIYA_API_BASE (Settings → Variables),
+        # например https://опция.рф. Без неё APK соберётся, установится и…
+        # покажет пустые экраны: WebView отдаёт бандл с https://localhost,
+        # и относительный /api/v1/... там не находит сервер.
+        env:
+          VITE_API_BASE: ${{ vars.OPCIYA_API_BASE }}
+        run: |
+          if [ -z "${VITE_API_BASE:-}" ]; then
+            echo "::warning::OPCIYA_API_BASE не задан — APK без адреса сервера (данные не загрузятся). Settings → Secrets and variables → Actions → Variables."
+          else
+            echo "::notice::APK соберётся против $VITE_API_BASE"
+          fi
+          npm run build
 
       - name: Генерация Android-проекта и синхронизация плагинов
         run: |
@@ -142,8 +155,15 @@ jobs:
 
       - name: Установка зависимостей и сборка веб-бандла
         if: steps.check.outputs.configured == 'true'
+        env:
+          # Тот же адрес, что у debug-сборки: иначе релиз и отладка ходят
+          # в разные серверы, и «в отладке работает, в релизе нет».
+          VITE_API_BASE: ${{ vars.OPCIYA_API_BASE }}
         run: |
           npm ci
+          if [ -z "${VITE_API_BASE:-}" ]; then
+            echo "::warning::OPCIYA_API_BASE не задан — релизный APK без адреса сервера"
+          fi
           npm run build
 
       - name: Android-проект, подпись и версия

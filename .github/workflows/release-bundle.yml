@@ -39,6 +39,10 @@ jobs:
           cache-dependency-path: 03_Исходный_код_Android_PWA_opciya/package-lock.json
 
       - name: Установка и сборка
+        env:
+          # В релизном архиве — та же сборка, что в APK: с адресом сервера,
+          # если он задан переменной репозитория (v3.30).
+          VITE_API_BASE: ${{ vars.OPCIYA_API_BASE }}
         run: |
           npm ci
           npm run build

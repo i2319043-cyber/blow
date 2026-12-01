@@ -27,6 +27,19 @@ import {
   UserSession,
 } from './types';
 import { noteServerTime } from './utils/serverTime';
+import { apiUrl, readApiBase, warnMissingApiBase, wsUrl } from './utils/apiBase';
+
+/**
+ * Адрес API (v3.30). В браузере пусто — запросы относительные. В APK задаётся
+ * на сборке (`VITE_API_BASE`), потому что WebView отдаёт бандл с `https://localhost`
+ * и относительный `/api/v1/...` там не находит сервер.
+ */
+const API_BASE = readApiBase(import.meta.env?.VITE_API_BASE);
+
+/** Текущий адрес API — для диагностики и экрана «о приложении». */
+export function getApiBase(): string {
+  return API_BASE;
+}
 
 let currentUserId = localStorage.getItem('opciya_user_id') || 'usr-demo-001';
 
@@ -125,7 +138,7 @@ async function refreshSession(): Promise<boolean> {
   const token = refreshToken;
   refreshInFlight = (async () => {
     try {
-      const res = await fetch('/api/v1/auth/refresh', {
+      const res = await fetch(apiUrl(API_BASE, '/api/v1/auth/refresh'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: token }),
@@ -238,7 +251,7 @@ restoreManagerSession();
 async function exchangeManagerRefresh(): Promise<string | null> {
   if (!managerRefresh || managerRefreshExp <= Date.now()) return null;
   try {
-    const res = await fetch('/api/v1/auth/refresh', {
+    const res = await fetch(apiUrl(API_BASE, '/api/v1/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: managerRefresh }),
@@ -268,7 +281,7 @@ async function ensureManagerToken(): Promise<string | null> {
   const renewed = await exchangeManagerRefresh();
   if (renewed) return renewed;
   try {
-    const res = await fetch('/api/v1/auth/manager-session', {
+    const res = await fetch(apiUrl(API_BASE, '/api/v1/auth/manager-session'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(managerLoginBody()),
@@ -301,7 +314,7 @@ export async function managerSignIn(
   input: ManagerAuthInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const res = await fetch('/api/v1/auth/manager-session', {
+    const res = await fetch(apiUrl(API_BASE, '/api/v1/auth/manager-session'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -363,11 +376,11 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     ...(init?.headers as Record<string, string> | undefined),
   };
   const sentAt = Date.now();
-  let res = await fetch(path, { ...init, headers });
+  let res = await fetch(apiUrl(API_BASE, path), { ...init, headers });
   // Access истёк, а refresh жив — молча продлеваем сессию и повторяем запрос.
   if (res.status === 401 && !path.startsWith('/api/v1/auth/refresh') && (await refreshSession())) {
     const fresh = getSessionToken();
-    res = await fetch(path, {
+    res = await fetch(apiUrl(API_BASE, path), {
       ...init,
       headers: { ...headers, ...(fresh ? { 'x-session-token': fresh } : {}) },
     });
@@ -467,7 +480,7 @@ export const api = {
   /** Скачивание всех своих данных JSON-файлом (152-ФЗ). */
   exportAccountData: async () => {
     const token = getSessionToken();
-    const res = await fetch('/api/v1/account/export.json', {
+    const res = await fetch(apiUrl(API_BASE, '/api/v1/account/export.json'), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) {
@@ -816,9 +829,9 @@ export async function createManagerWebSocketUrl(): Promise<string | null> {
 }
 
 export function createWebSocketUrl(userId: string): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const token = getSessionToken();
-  // С подписанным токеном параметр userId не нужен — личность определяет подпись
-  if (token) return `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
-  return `${proto}//${window.location.host}/ws?userId=${encodeURIComponent(userId)}`;
+  // С подписанным токеном параметр userId не нужен — личность определяет подпись.
+  // С базой API хост и схема берутся от неё: в APK страница живёт на
+  // https://localhost, и сокет туда же указывать нельзя.
+  return wsUrl(API_BASE, window.location, { token, userId });
 }
