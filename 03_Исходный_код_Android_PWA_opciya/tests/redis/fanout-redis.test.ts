@@ -91,10 +91,18 @@ d('EventBus на реальном Redis', () => {
     const receiver = makeBus('count-receiver', 'opciya:bus:count');
     await receiver.bus.start();
 
-    const receivers = await client.publish('opciya:bus:count', JSON.stringify({ ping: true }));
-    await sleep(100);
-    expect(receivers).toBe(receivers >= 0 ? receivers : 0);
-    // Сообщение без конверта отбрасывается как мусор — шина не падает
+    // SUBSCRIBE обрабатывается сервером асинхронно: публикуем, пока не увидим
+    // получателя. Фиксированная пауза здесь — гонка с сетью (проверено на CI).
+    let receivers = 0;
+    for (let attempt = 0; attempt < 60 && receivers === 0; attempt += 1) {
+      receivers = await client.publish('opciya:bus:count', JSON.stringify({ ping: true }));
+      if (receivers === 0) await sleep(25);
+    }
+    expect(receivers).toBe(1);
+
+    // Сообщение без конверта {v, from, msg} отбрасывается как мусор,
+    // но доходит — то есть канал живой, а шина не падает на чужом формате.
+    await waitFor(() => receiver.bus.stats.dropped >= 1);
     expect(receiver.bus.stats.dropped).toBeGreaterThanOrEqual(1);
     client.close();
   }, 30_000);
