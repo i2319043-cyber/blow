@@ -281,7 +281,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setPreviewImg(m.attachment!.dataUrl)}
-                    className="block mb-1.5 overflow-hidden rounded-xl border border-white/15 cursor-pointer"
+                    className="block mb-1.5 min-h-7 overflow-hidden rounded-xl border border-white/15 cursor-pointer"
                   >
                     <img
                       src={m.attachment.dataUrl}

@@ -357,7 +357,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
           <button
             type="button"
             onClick={() => setNoteOpen((v) => !v)}
-            className="text-[10px] font-semibold text-blue-300 hover:text-blue-200 cursor-pointer"
+            className="flex min-h-7 items-center px-1 -mx-1 text-[10px] font-semibold text-blue-300 hover:text-blue-200 cursor-pointer"
           >
             {noteOpen ? 'Скрыть заметку' : note ? 'Заметка добавлена' : '+ заметка'}
           </button>
@@ -368,7 +368,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
               key={t.code}
               type="button"
               onClick={() => setTag(tag === t.code ? null : t.code)}
-              className={`shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition cursor-pointer ${
+              className={`shrink-0 inline-flex min-h-7 items-center px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition cursor-pointer ${
                 tag === t.code
                   ? 'bg-blue-600/30 border-blue-500 text-blue-200'
                   : 'bg-[#131C31] border-slate-700 text-slate-400 hover:text-slate-200'

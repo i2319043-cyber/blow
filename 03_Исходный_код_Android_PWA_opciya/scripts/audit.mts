@@ -116,7 +116,10 @@ async function checkA11y(page: Page, screen: string) {
         el.getAttribute('aria-labelledby');
       if (!labelled) problems.push(`поле без подписи: ${el.type} ${el.name || el.className.slice(0, 40)}`);
     });
+    // Ссылка-атрибуция TradingView (её вставляет библиотека графика) — не наша
+    // кнопка: размер задаёт логотип, а убрать её нельзя по лицензии.
     const smallEls = [...document.querySelectorAll('button, a')].filter((el) => {
+      if ((el.getAttribute('href') || '').includes('tradingview.com')) return false;
       const r = (el as HTMLElement).getBoundingClientRect();
       return r.width > 0 && r.height > 0 && (r.height < 28 || r.width < 28);
     });

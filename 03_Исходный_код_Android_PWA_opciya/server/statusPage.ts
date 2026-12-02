@@ -25,6 +25,15 @@ export interface StatusCheck {
   hint?: string;
 }
 
+export interface StatusLatency {
+  route: string;
+  count: number;
+  p50: number;
+  p95: number;
+  p99: number;
+  max: number;
+}
+
 export interface StatusModel {
   app: string;
   version: string;
@@ -36,6 +45,11 @@ export interface StatusModel {
   checks: StatusCheck[];
   /** Сводка «в двух строках» — то, что видно первым. */
   headline: string;
+  /**
+   * Задержки по маршрутам за последние 5 минут (v3.36): p95 нельзя увидеть
+   * ни в среднем, ни в логах — только здесь.
+   */
+  latency?: StatusLatency[];
 }
 
 function escapeHtml(value: string): string {
@@ -79,6 +93,25 @@ export function formatUptime(seconds: number): string {
   return `${seconds} с`;
 }
 
+/** Оценка p95: до 50 мс — хорошо, до 250 мс — терпимо, выше — заметно человеку. */
+function latencyTone(p95: number): CheckStatus {
+  if (p95 <= 50) return 'ok';
+  if (p95 <= 250) return 'warn';
+  return 'fail';
+}
+
+export function latencyRowHtml(row: StatusLatency): string {
+  const tone = latencyTone(row.p95);
+  return `<div class="lat-row"><span class="lat-route">${escapeHtml(row.route)}</span><span class="lat-n">${row.count} запр.</span><span class="lat-val ${tone}">${row.p95.toFixed(0)} мс</span></div>`;
+}
+
+function renderLatencyRows(rows: StatusLatency[]): string {
+  if (rows.length === 0) {
+    return '<p class="detail" style="margin-left:0">замеров пока нет — запросы ещё не приходили</p>';
+  }
+  return rows.map(latencyRowHtml).join('');
+}
+
 export function renderStatusPage(model: StatusModel): string {
   const cards = model.checks
     .map((check) => {
@@ -97,6 +130,8 @@ export function renderStatusPage(model: StatusModel): string {
       </article>`;
     })
     .join('\n');
+
+  const latencyRows = renderLatencyRows(model.latency ?? []);
 
   return `<!doctype html>
 <html lang="ru">
@@ -159,6 +194,15 @@ export function renderStatusPage(model: StatusModel): string {
   }
   button:active { transform: scale(.98); }
   .stale { opacity: .55; }
+  .latency { margin: 6px 0 4px; }
+  .latency h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }
+  .sub-inline { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11px; }
+  .lat-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-bottom: 1px solid #1B2640; }
+  .lat-row:last-child { border-bottom: 0; }
+  .lat-route { flex: 1; font-size: 12px; color: #CBD5E1; overflow-wrap: anywhere; }
+  .lat-val { font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 700; }
+  .lat-val.ok { color: var(--ok); } .lat-val.warn { color: var(--warn); } .lat-val.fail { color: var(--fail); }
+  .lat-n { font-size: 10.5px; color: var(--dim); min-width: 44px; text-align: right; }
 </style>
 </head>
 <body>
@@ -187,6 +231,11 @@ export function renderStatusPage(model: StatusModel): string {
 ${cards}
   </div>
 
+  <section class="latency" id="latency">
+    <h2>Задержки запросов <span class="sub-inline">p95 за 5 минут</span></h2>
+    ${latencyRows}
+  </section>
+
   <footer>
     <button type="button" id="refresh">Обновить</button>
     <span id="hint">страница обновляется сама каждые 20 с</span>
@@ -214,6 +263,17 @@ ${cards}
         '<span class="badge">' + LABEL[c.status] + '</span></div>' +
         '<p class="detail">' + esc(c.detail) + '</p>' + hint + '</article>';
     }).join('');
+    const lat = model.latency || [];
+    document.getElementById('latency').innerHTML =
+      '<h2>Задержки запросов <span class="sub-inline">p95 за 5 минут</span></h2>' +
+      (lat.length === 0
+        ? '<p class="detail" style="margin-left:0">замеров пока нет — запросы ещё не приходили</p>'
+        : lat.map((r) => {
+            const tone = r.p95 <= 50 ? 'ok' : r.p95 <= 250 ? 'warn' : 'fail';
+            return '<div class="lat-row"><span class="lat-route">' + esc(r.route) + '</span>' +
+              '<span class="lat-n">' + r.count + ' запр.</span>' +
+              '<span class="lat-val ' + tone + '">' + Math.round(r.p95) + ' мс</span></div>';
+          }).join(''));
     document.getElementById('hint').textContent = 'обновлено только что';
   }
 

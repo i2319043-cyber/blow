@@ -151,7 +151,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 ? 'Живой фид недоступен — сервер автоматически включил демо-поток. Нажмите, чтобы вернуться на Live.'
                 : 'Переключить источник котировок (Бесплатный Live / Тестовый 1 тик/с)'
             }
-            className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+            className={`flex min-h-7 min-w-7 items-center justify-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
               isDemo
                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                 : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'

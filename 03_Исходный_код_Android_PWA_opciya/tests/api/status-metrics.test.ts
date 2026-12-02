@@ -60,6 +60,27 @@ describe('/status', () => {
     expect(storage.status).toBe('ok');
   });
 
+  it('показывает p95 по маршрутам за последние 5 минут', async () => {
+    // Нагреваем замеры: без запросов окно пустое и раздел честно пишет «нет замеров».
+    await fetch(`${server.base}/api/v1/health`);
+    await fetch(`${server.base}/api/v1/instruments`);
+
+    const model = await (await fetch(`${server.base}/status.json`)).json();
+    expect(Array.isArray(model.latency)).toBe(true);
+    const row = model.latency.find((r: { route: string }) => r.route === '/api/v1/health');
+    expect(row, 'маршрут /api/v1/health должен быть в сводке').toBeTruthy();
+    expect(row.count).toBeGreaterThan(0);
+    for (const key of ['p50', 'p95', 'p99', 'max']) {
+      expect(typeof row[key]).toBe('number');
+      expect(row[key]).toBeGreaterThanOrEqual(0);
+    }
+    expect(row.p99).toBeGreaterThanOrEqual(row.p50);
+
+    const html = await (await fetch(`${server.base}/status`)).text();
+    expect(html).toContain('Задержки запросов');
+    expect(html).toContain('/api/v1/health');
+  });
+
   it('журнал и данные считаются по реальному хранилищу', async () => {
     const model = await (await fetch(`${server.base}/status.json`)).json();
     const ledger = model.checks.find((check: { id: string }) => check.id === 'ledger');
@@ -115,6 +136,17 @@ describe('/metrics', () => {
     ]) {
       expect(text).toContain(metric);
     }
+
+    // Гистограмма длительности (v3.36): бакеты с le, обязательный +Inf и
+    // объявление histogram — иначе p95 из метрик не посчитать.
+    expect(text).toContain('# TYPE opciya_http_request_duration_seconds histogram');
+    expect(text).toMatch(
+      /opciya_http_request_duration_seconds_bucket\{route="\/api\/v1\/health",le="0\.05"\} \d+/,
+    );
+    expect(text).toMatch(
+      /opciya_http_request_duration_seconds_bucket\{route="\/api\/v1\/health",le="\+Inf"\} \d+/,
+    );
+    expect(text).toMatch(/opciya_http_request_duration_seconds_sum\{route="\/api\/v1\/health"\} [0-9.e-]+/);
 
     // Счётчики HTTP: шаблон маршрута, а не конкретный URL.
     expect(text).toMatch(/opciya_http_requests_total\{method="GET",route="\/api\/v1\/health",status="200"\} \d+/);

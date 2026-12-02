@@ -980,7 +980,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={handleOpenLevelDrawer}
-            className={`flex min-h-7 items-center gap-0.5 px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+            className={`flex min-h-7 min-w-7 items-center justify-center gap-0.5 px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
               levelDrawerOpen || symLevels.length > 0
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/45'
                 : 'bg-[#131C31] text-slate-400 border-slate-800'

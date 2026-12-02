@@ -375,7 +375,7 @@ function getSystemStatus(): SystemStatus {
  * Версия приложения для проверки «что развёрнуто на хосте».
  * Не тянем package.json в рантайм: при сборке dist он не копируется.
  */
-const APP_VERSION = process.env.APP_VERSION || '3.35.0';
+const APP_VERSION = process.env.APP_VERSION || '3.36.0';
 const APP_COMMIT = process.env.APP_COMMIT || 'unknown';
 const STARTED_AT = Date.now();
 
@@ -562,6 +562,8 @@ async function collectStatus(): Promise<StatusModel> {
     overall,
     checks,
     headline: headlineFor(checks, overall),
+    // p95 по маршрутам за 5 минут: среднее в /metrics такое не показывает (v3.36)
+    latency: metrics.latencySnapshot(),
   };
 }
 

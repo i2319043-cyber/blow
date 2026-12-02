@@ -205,7 +205,7 @@ export const ManagerInvites: React.FC<{ onAuthLost: () => void }> = ({ onAuthLos
                   key={value}
                   type="button"
                   onClick={() => setFilter(value)}
-                  className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border ${
+                  className={`inline-flex min-h-7 items-center px-2 py-1 rounded-lg text-[10.5px] font-bold border ${
                     filter === value
                       ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200'
                       : 'bg-[#0B1120] border-slate-800 text-slate-400'
