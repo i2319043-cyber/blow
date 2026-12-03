@@ -217,13 +217,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     if (!el) return;
 
     const isLight = theme === 'light';
-    const bgCol = isLight ? '#F8FAFC' : '#0B1120';
     const gridCol = isLight ? '#E2E8F0' : '#1E293B';
     const textCol = isLight ? '#334155' : '#94A3B8';
 
     const chart = createChart(el, {
       layout: {
-        background: { type: ColorType.Solid, color: bgCol },
+        background: { type: ColorType.Solid, color: 'rgba(0, 0, 0, 0)' },
         textColor: textCol,
         fontSize: 11,
         panes: {
@@ -425,12 +424,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const chart = chartRef.current;
     if (!chart) return;
     const isLight = theme === 'light';
-    const bgCol = isLight ? '#F8FAFC' : '#0B1120';
     const gridCol = isLight ? '#E2E8F0' : '#1E293B';
     const textCol = isLight ? '#334155' : '#94A3B8';
     const crosshairLabel = isLight ? '#334155' : '#1E293B';
     chart.applyOptions({
-      layout: { background: { type: ColorType.Solid, color: bgCol }, textColor: textCol },
+      layout: { background: { type: ColorType.Solid, color: 'rgba(0, 0, 0, 0)' }, textColor: textCol },
       grid: { vertLines: { color: gridCol }, horzLines: { color: gridCol } },
       rightPriceScale: { borderColor: gridCol },
       timeScale: { borderColor: gridCol },
@@ -907,7 +905,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   ];
 
   return (
-    <section className="bg-[#0B1120] border-b border-slate-800/80">
+    <section className="chart-shell border-b border-slate-800/80">
       {/* Compact Android Chart Controls Bar */}
       <div className="flex items-center justify-between px-3 py-1.5 gap-1.5 border-b border-slate-800/60 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1 shrink-0">
@@ -1100,7 +1098,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
       {/* Live Canvas Container with touch-action: none so 2-finger pinch zooms chart smoothly */}
       <div className={`relative w-full transition-all ${showRsi ? 'h-[336px] sm:h-[356px]' : 'h-[245px] sm:h-[265px]'}`}>
-        <div ref={containerRef} className="w-full h-full touch-none" />
+        {/* Тёмно-синий градиент за графиком (v3.39): canvas прозрачный,
+            поэтому градиент виден сквозь него. Слой первый и без z-index,
+            canvas — relative и позже в DOM, поэтому свечи поверх градиента. */}
+        <div className="chart-glow pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div ref={containerRef} className="relative w-full h-full touch-none" />
 
         {/* Live Interactive OHLC Crosshair Legend OR Bid/Ask */}
         <div className="pointer-events-none absolute top-1.5 left-2.5 right-14 flex items-center justify-between gap-1.5">

@@ -133,7 +133,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
         </div>
       )}
       {/* Row 1: Amount (Points) + Quick Presets */}
-      <div className="card-elevated bg-[#131C31] rounded-2xl p-2.5 border border-slate-800">
+      <div className="card-elevated bg-[#131C31] rounded-2xl p-2.5 border border-slate-800" style={{ animationDelay: '40ms' }}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex-1 min-w-0">
             {/* Подпись связана с полем через htmlFor: до v3.33 она стояла рядом,
@@ -192,7 +192,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
       </div>
 
       {/* Row 2: 10 Expiration Durations (30с – 6ч) */}
-      <div className="card-elevated bg-[#131C31] rounded-2xl p-2.5 border border-slate-800">
+      <div className="card-elevated bg-[#131C31] rounded-2xl p-2.5 border border-slate-800" style={{ animationDelay: '90ms' }}>
         <div className="flex items-center justify-between mb-1.5">
           <span className="flex items-center gap-1 text-[10px] uppercase tracking-wider font-semibold text-slate-400">
             <Clock className="w-3 h-3 text-blue-400" />
@@ -222,7 +222,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
       </div>
 
       {/* Row 3: Direction Choice (Выше / Коридор / Ниже) */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="rise-in grid grid-cols-3 gap-2" style={{ animationDelay: '140ms' }}>
         <button
           type="button"
           onClick={() => onChangeDirection('HIGHER')}
@@ -393,7 +393,8 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
         type="button"
         disabled={!canSubmit}
         onClick={handlePrimaryClick}
-        className={`btn-3d btn-sheen w-full py-3.5 rounded-2xl text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 cursor-pointer ${
+        style={{ animationDelay: '190ms' }}
+        className={`btn-3d btn-sheen btn-sheen-live rise-in w-full py-3.5 rounded-2xl text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 cursor-pointer ${
           !canSubmit
             ? 'btn-neutral-3d cursor-not-allowed opacity-70'
             : direction === 'HIGHER'

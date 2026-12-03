@@ -395,7 +395,7 @@
   color: transparent;
 }
 
-/* Кнопка с «живым» бликом: пробегает только при нажатии — не отвлекает */
+/* Кнопка с бликом: базовый проход при нажатии; спокойная анимация CTA ниже. */
 .btn-sheen {
   position: relative;
   overflow: hidden;
@@ -524,6 +524,81 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
     inset 0 -2px 0 rgba(2, 6, 23, 0.28),
     0 10px 20px -14px rgba(15, 23, 42, 0.6);
+}
+
+/* ============================================================
+   Живость интерфейса (v3.39): мягкое появление карточек, живой
+   блик на главной кнопке и тёмно-синий градиент за графиком.
+   ============================================================ */
+
+/* --- Мягкое появление -------------------------------------- */
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Приподнятые карточки появляются мягко при монтировании.
+   fill-mode: backwards — во время задержки берутся from-стили,
+   после анимации элемент возвращается к естественным стилям.
+   Важно: с fill both финальный transform перебивал бы
+   active:scale-[0.99] на кнопках истории. */
+.card-elevated {
+  animation: rise-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* Тот же приём для элементов без card-elevated (главная кнопка,
+   ряд направлений): задержка задаётся inline animation-delay. */
+.rise-in {
+  animation: rise-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* --- Живой блик -------------------------------------------- */
+
+/* Блик пробегает и при наведении, а не только при нажатии */
+.btn-sheen:hover::after {
+  animation: btn-sheen-run 0.7s ease-out;
+}
+
+/* Главная кнопка: медленный «дыхающий» блик примерно раз в 7 с */
+@keyframes btn-sheen-ambient {
+  0% { transform: translateX(-120%); }
+  14% { transform: translateX(120%); }
+  100% { transform: translateX(120%); }
+}
+.btn-sheen-live::after {
+  animation: btn-sheen-ambient 7s ease-in-out infinite;
+}
+
+/* --- Градиент за графиком ---------------------------------- */
+/* У canvas задан цвет rgba(0,0,0,0) (lightweight-charts 5.3 не
+   предоставляет ColorType.Transparent), поэтому градиент виден сквозь него. */
+
+.chart-shell { background-color: #0b1120; }
+.theme-light .chart-shell { background-color: #f8fafc; }
+
+.chart-glow {
+  background:
+    radial-gradient(90% 70% at 18% 0%, rgba(37, 99, 235, 0.24), transparent 60%),
+    radial-gradient(80% 60% at 86% 100%, rgba(14, 116, 233, 0.15), transparent 62%),
+    linear-gradient(180deg, #0d1730 0%, #0b1120 55%, #0a0f1e 100%);
+}
+
+.theme-light .chart-glow {
+  background:
+    radial-gradient(90% 70% at 18% 0%, rgba(59, 130, 246, 0.16), transparent 60%),
+    radial-gradient(80% 60% at 86% 100%, rgba(14, 165, 233, 0.10), transparent 62%),
+    linear-gradient(180deg, #eef4ff 0%, #f8fafc 60%, #f1f5f9 100%);
+}
+
+/* Уважение к «меньше движения»: без появления и бликов */
+@media (prefers-reduced-motion: reduce) {
+  .card-elevated,
+  .rise-in,
+  .btn-sheen::after,
+  .btn-sheen-live::after {
+    animation: none !important;
+  }
 }
 
 /* --- Заставка ---------------------------------------------- */
