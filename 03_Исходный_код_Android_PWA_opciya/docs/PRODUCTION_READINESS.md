@@ -69,8 +69,10 @@ bind-каталога для копий. Проверено локальным �
 - `git diff --check` — успешно.
 - `deploy/backup.mjs` запускался на тестовой SQLite-базе; снимок gzip создан, права
   файлов проверены.
-- CI дополнен проверкой `docker compose config`, двух Caddy-конфигов и UID процесса.
-  Проверка Caddy выполняется в GitHub Actions через официальный контейнер.
-- В этой песочнице Docker daemon отсутствует, поэтому `docker build`, запуск Compose,
-  Caddy `validate` и сквозной запрос через TLS локально не выполнялись. Запустить CI
-  после публикации изменений и проверить внешний стенд перед объявлением production-ready.
+- CI дополнен проверкой `docker compose config`, обоих Caddy-конфигов через `caddy validate`,
+  непривилегированного UID процесса и прав создаваемого backup-архива.
+- GitHub Actions run `47095506168` на commit `2e34db5`: все 4 CI jobs успешны, включая
+  Docker Compose/backup smoke. APK run `47095506256` тоже успешен.
+- В этой песочнице локально Docker daemon отсутствует, поэтому Docker-проверки делегированы
+  CI. Внешний VPS, DNS и HTTPS не проверялись; проверить их после настройки инфраструктуры
+  перед объявлением production-ready.
