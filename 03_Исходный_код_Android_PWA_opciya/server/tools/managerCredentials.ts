@@ -71,7 +71,8 @@ async function main(): Promise<void> {
 
   console.log('# Добавьте эти строки в /etc/opciya.env (права 600) и перезапустите сервис:');
   console.log(`MANAGER_LOGIN=${login}`);
-  console.log(`MANAGER_PASSWORD_HASH=${hashPassword(password)}`);
+  // Single quotes preserve literal '$' characters in Docker Compose env files.
+  console.log(`MANAGER_PASSWORD_HASH='${hashPassword(password)}'`);
   console.log(`MANAGER_TOTP_SECRET=${secret}`);
   console.log('');
   console.log('# Секрет для приложения-аутентификатора (QR или ручной ввод):');

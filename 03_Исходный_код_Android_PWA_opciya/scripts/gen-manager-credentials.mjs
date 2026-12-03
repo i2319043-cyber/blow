@@ -64,7 +64,9 @@ const totpSecret = base32Encode(randomBytes(20));
 
 console.log('# Скопируйте в deploy/.env (или /etc/opciya.env) на сервере:\n');
 console.log(`MANAGER_LOGIN=${login}`);
-console.log(`MANAGER_PASSWORD_HASH=${passwordHash}`);
+// Single quotes are required in Compose .env files: otherwise '$' followed by
+// a-f can be treated as an interpolation variable and corrupt the scrypt hash.
+console.log(`MANAGER_PASSWORD_HASH='${passwordHash}'`);
 console.log(`MANAGER_TOTP_SECRET=${totpSecret}\n`);
 console.log('# Секрет TOTP введите в приложение-аутентификатор (Google Authenticator, Aegis,');
 console.log('# 1Password и т.п.) вручную: issuer «Опция», аккаунт «' + login + '», тип «по времени».');

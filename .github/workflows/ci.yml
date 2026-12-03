@@ -369,7 +369,8 @@ jobs:
           echo "VAPID: ключи корректной длины"
           # Генератор учётных данных руководителя — формат scrypt, как ждёт сервер
           printf '%s' 'ci-password-0123456789' | node scripts/gen-manager-credentials.mjs boss > mgr.out
-          grep -q '^MANAGER_PASSWORD_HASH=scrypt\$[0-9a-f]\{32\}\$[0-9a-f]\{64\}$' mgr.out
+          hash_value=$(sed -n "s/^MANAGER_PASSWORD_HASH='\\(.*\\)'$/\\1/p" mgr.out)
+          printf '%s\n' "$hash_value" | grep -Eq '^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$'
           grep -q '^MANAGER_TOTP_SECRET=[A-Z2-7]\{32\}$' mgr.out
           echo "Учётные данные руководителя: формат верный"
 
@@ -382,7 +383,7 @@ jobs:
           trap 'rc=$?; echo "::error::compose smoke failed at line ${LINENO}: ${BASH_COMMAND}"; docker compose -f deploy/docker-compose.yml logs --no-color api 2>&1 || true; exit "$rc"' ERR
           cp deploy/opciya.env.example deploy/.env
           sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -hex 32)|" deploy/.env
-          sed -i "s|^MANAGER_PASSWORD_HASH=.*|MANAGER_PASSWORD_HASH=scrypt\$00112233445566778899aabbccddeeff\$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|" deploy/.env
+          sed -i "s|^MANAGER_PASSWORD_HASH=.*|MANAGER_PASSWORD_HASH='scrypt\\$00112233445566778899aabbccddeeff\\$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'|" deploy/.env
           sed -i "s|^MANAGER_TOTP_SECRET=.*|MANAGER_TOTP_SECRET=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ|" deploy/.env
           sed -i "s|^VAPID_PUBLIC_KEY=.*|VAPID_PUBLIC_KEY=$(sed -n 's/^VAPID_PUBLIC_KEY=//p' vapid.out)|" deploy/.env
           sed -i "s|^VAPID_PRIVATE_KEY=.*|VAPID_PRIVATE_KEY=$(sed -n 's/^VAPID_PRIVATE_KEY=//p' vapid.out)|" deploy/.env
