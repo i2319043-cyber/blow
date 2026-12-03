@@ -410,9 +410,9 @@ jobs:
           sudo install -d -o 1000 -g 1000 /var/backups/opciya
           docker compose -f deploy/docker-compose.yml run --rm backup
           test "$(stat -c '%a' /var/backups/opciya)" = "700"
-          backup_file=$(find /var/backups/opciya -maxdepth 1 -name '*.sqlite.gz' -print -quit)
+          backup_file=$(sudo find /var/backups/opciya -maxdepth 1 -name '*.sqlite.gz' -print -quit)
           test -n "$backup_file"
-          test "$(stat -c '%a' "$backup_file")" = "600"
+          test "$(sudo stat -c '%a' "$backup_file")" = "600"
           echo "compose up + backup: API готов, архив закрыт правами 0600"
 
       - name: Остановка compose
