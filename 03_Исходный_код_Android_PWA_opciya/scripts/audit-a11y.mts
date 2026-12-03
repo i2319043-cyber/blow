@@ -124,6 +124,26 @@ async function main() {
     await runAxe(app, `${label.toLowerCase()} (тёмная)`);
   }
 
+  // 2б. Модальные окна тоже проверяются: axe обходит только то, что видно,
+  //     а крестики и роли диалогов живут именно в них (v3.37).
+  await openTab(app, 'Кабинет');
+  const educationOpened = await app.evaluate(() => {
+    const btn = [...document.querySelectorAll('button')].find((b) =>
+      /обучение/i.test(b.textContent || ''),
+    );
+    if (btn) (btn as HTMLElement).click();
+    return Boolean(btn);
+  });
+  if (educationOpened) {
+    await wait(1200);
+    await runAxe(app, 'обучение (модалка)');
+    await app.evaluate(() => {
+      const btn = document.querySelector('button[aria-label="Закрыть обучение"]');
+      if (btn) (btn as HTMLElement).click();
+    });
+    await wait(800);
+  }
+
   // 3. Светлая тема — контраст проверяется отдельно, это другая палитра.
   await openTab(app, 'Кабинет');
   await app.evaluate(() => {

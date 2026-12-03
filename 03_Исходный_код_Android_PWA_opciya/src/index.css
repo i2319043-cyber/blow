@@ -149,7 +149,7 @@
 .theme-light .border-slate-700\/60 {
   border-color: var(--lt-border) !important;
 }
-.theme-light .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-emerald-600):not(.bg-emerald-700):not(.bg-rose-600):not(.bg-rose-700):not(.bg-amber-600):not(.bg-sky-600):not(.bg-sky-700),
+.theme-light .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-emerald-600):not(.bg-emerald-700):not(.bg-rose-600):not(.bg-rose-700):not(.bg-amber-600):not(.bg-amber-700):not(.bg-sky-600):not(.bg-sky-700),
 .theme-light .text-slate-100,
 .theme-light .text-slate-200 {
   color: var(--lt-text) !important;
@@ -172,7 +172,9 @@
 .theme-light .bg-rose-600,
 .theme-light .bg-rose-600 *,
 .theme-light .bg-amber-600,
-.theme-light .bg-amber-600 * {
+.theme-light .bg-amber-600 *,
+.theme-light .bg-amber-700,
+.theme-light .bg-amber-700 * {
   color: var(--lt-on-accent) !important;
 }
 .theme-light .text-slate-300 {
@@ -207,6 +209,13 @@
 .theme-light .text-amber-400 {
   color: var(--lt-warn) !important;
 }
+/*
+ * ВАЖНО (v3.37): список `.text-white:not(.bg-…)` ниже — это «где белый текст
+ * остаётся белым» в светлой теме. Каждое новое акцентное `bg-*-700` нужно
+ * добавить и сюда, и в блок `.theme-light .bg-*-700` выше, иначе белый текст
+ * станет тёмным на тёмной плашке (так и случилось с бейджем сигналов: 2.13:1).
+ * Специфичность :not() суммируется, поэтому именно этот селектор побеждает.
+ */
 /*
  * Индиго-акценты (бейджи «уровень», серия, статусы) в тёмной теме светлые
  * (#c6d2ff), на светлом фоне они давали 1.1–1.8:1. Переводим их в тёмный

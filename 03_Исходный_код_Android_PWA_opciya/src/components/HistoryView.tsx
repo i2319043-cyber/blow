@@ -701,7 +701,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedForecast(null)}
-                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Закрыть подробности прогноза"
+                className="flex min-h-7 min-w-7 items-center justify-center p-1 text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

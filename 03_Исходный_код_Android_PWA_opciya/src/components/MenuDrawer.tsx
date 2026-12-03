@@ -92,14 +92,14 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       label: 'График и прогноз',
       icon: CandlestickChart,
       badge: activeForecastCount > 0 ? activeForecastCount : undefined,
-      badgeColor: 'bg-blue-500',
+      badgeColor: 'bg-blue-700',
     },
     {
       id: 'signals',
       label: 'Сигналы',
       icon: Zap,
       badge: pendingSignalCount > 0 ? Math.min(pendingSignalCount, 99) : undefined,
-      badgeColor: 'bg-amber-500',
+      badgeColor: 'bg-amber-700',
     },
     { id: 'history', label: 'История прогнозов', icon: History },
     {
@@ -107,7 +107,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       label: 'Чат с руководителем',
       icon: MessageCircle,
       badge: unreadChatCount > 0 ? unreadChatCount : undefined,
-      badgeColor: 'bg-emerald-500',
+      badgeColor: 'bg-emerald-700',
     },
     { id: 'cabinet', label: 'Кабинет и QA', icon: User },
   ];

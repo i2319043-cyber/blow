@@ -156,11 +156,91 @@ async function main() {
   await wait(800);
   await shoot(page, '07-cabinet', 'Кабинет: баланс, журнал, сессии');
 
-  // 5. Кабинет руководителя (Приложение №2).
+  // 5. Обучение и калькулятор EV: открывается из кабинета.
+  const educationOpened = await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('button')].find((b) =>
+      /обучение/i.test(b.textContent || ''),
+    );
+    if (btn) (btn as HTMLElement).click();
+    return Boolean(btn);
+  });
+  if (educationOpened) {
+    await wait(1400);
+    await shoot(page, '08-education', 'Обучение: калькулятор ожидаемой доходности');
+    // Закрываем крестиком: Esc в приложении не обрабатывается, а оставить
+    // модалку открытой значит испортить все следующие кадры (проверено).
+    const closed = await page.evaluate(() => {
+      const btn = document.querySelector('button[aria-label="Закрыть обучение"]');
+      if (btn) (btn as HTMLElement).click();
+      return Boolean(btn);
+    });
+    await wait(closed ? 900 : 0);
+    if (!closed) console.warn('не нашёл крестик обучения — кадр светлой темы может быть испорчен');
+  }
+
+  // 6. Светлая тема — отдельная палитра, её тоже надо показывать (v3.34).
+  const themeToggled = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('button')].find((b) =>
+      /Тема оформления/.test(b.textContent || ''),
+    );
+    if (row) (row as HTMLElement).click();
+    return Boolean(row);
+  });
+  if (themeToggled) {
+    await wait(1200);
+    await openTab(page, 'График');
+    await wait(1800);
+    await shoot(page, '09-light-chart', 'Светлая тема: тот же график днём');
+    // Возвращаем тёмную, чтобы следующие кадры были в основной теме.
+    await openTab(page, 'Кабинет');
+    await page.evaluate(() => {
+      const row = [...document.querySelectorAll('button')].find((b) =>
+        /Тема оформления/.test(b.textContent || ''),
+      );
+      (row as HTMLElement | undefined)?.click();
+    });
+    await wait(900);
+  }
+
+  // 7. Кабинет руководителя (Приложение №2).
   await page.goto(`${BASE}/manager`, { waitUntil: 'networkidle2' });
   await waitAppReady(page);
   await wait(1200);
-  await shoot(page, '08-manager', 'Приложение №2: вход руководителя');
+  await shoot(page, '10-manager-login', 'Приложение №2: вход руководителя');
+
+  // Демо-вход и сам кабинет — лучший кадр, но он зависит от лимита попыток
+  // (5 за 5 минут). Если лимит исчерпан, съёмка не должна падать: остаётся
+  // экран входа, а в консоли — понятная строка.
+  try {
+    const toggled = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) =>
+        /демо-код/i.test(b.textContent || ''),
+      );
+      if (btn) (btn as HTMLElement).click();
+      return Boolean(btn);
+    });
+    await wait(500);
+    const submitted = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) => /^\s*Войти\s*$/.test(b.textContent || ''));
+      if (btn) (btn as HTMLElement).click();
+      return Boolean(btn);
+    });
+    await wait(3200);
+    const signedIn = await page.evaluate(() => /Инвайты/.test(document.querySelector('nav')?.textContent || ''));
+    if (toggled && submitted && signedIn) {
+      await shoot(page, '11-manager-panel', 'Приложение №2: инвайты, участники, чат, аудит');
+      await page.evaluate(() => {
+        const btn = [...document.querySelectorAll('button')].find((b) => /Участники/.test(b.textContent || ''));
+        (btn as HTMLElement | undefined)?.click();
+      });
+      await wait(1400);
+      await shoot(page, '12-manager-users', 'Приложение №2: участники и их показатели');
+    } else {
+      console.warn('демо-вход руководителя не удался (лимит попыток?) — кадры кабинета пропущены');
+    }
+  } catch (err) {
+    console.warn('кадры кабинета №2 пропущены:', (err as Error).message);
+  }
 
   await browser.close();
 

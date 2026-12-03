@@ -349,7 +349,8 @@ export const ManagerChats: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
           >
             <button
               type="button"
-              className="absolute top-4 right-4 p-2 rounded-full bg-white/10 text-white"
+              aria-label="Закрыть фото"
+              className="absolute top-4 right-4 flex min-h-7 min-w-7 items-center justify-center rounded-full bg-white/10 p-2 text-white"
               onClick={() => setPreview(null)}
             >
               <X className="w-4 h-4" />

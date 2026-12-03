@@ -364,7 +364,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <button
             type="button"
             onClick={() => setPendingAttachment(null)}
-            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Убрать вложение"
+            className="flex min-h-7 min-w-7 items-center justify-center p-1 text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

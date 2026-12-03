@@ -50,6 +50,9 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="education-title"
         className="w-full max-w-[430px] max-h-[86vh] overflow-y-auto bg-[#0F172A] border border-slate-700 rounded-t-2xl sm:rounded-2xl p-4 space-y-3 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -57,12 +60,13 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-blue-400" />
-            <h3 className="text-sm font-bold text-white">Обучение и калькулятор EV</h3>
+            <h2 id="education-title" className="text-sm font-bold text-white">Обучение и калькулятор EV</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Закрыть обучение"
+            className="flex min-h-7 min-w-7 items-center justify-center p-1 text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -116,8 +120,11 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
                     {accuracyPct}%
                   </strong>
                 </div>
+                {/* Ползунок без подписи — «critical» в axe: диапазон не читается
+                    скренридером иначе как «ползунок». (v3.37) */}
                 <input
                   type="range"
+                  aria-label="Доля верных прогнозов, проценты"
                   min={35}
                   max={75}
                   step={1}

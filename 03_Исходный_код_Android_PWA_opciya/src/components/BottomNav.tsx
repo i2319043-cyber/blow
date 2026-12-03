@@ -30,14 +30,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       label: 'График',
       icon: CandlestickChart,
       badge: activeForecastCount > 0 ? activeForecastCount : undefined,
-      badgeColor: 'bg-blue-500',
+      badgeColor: 'bg-blue-700',
     },
     {
       id: 'signals',
       label: 'Сигналы',
       icon: Zap,
       badge: pendingSignalCount > 0 ? Math.min(pendingSignalCount, 99) : undefined,
-      badgeColor: 'bg-amber-500',
+      badgeColor: 'bg-amber-700',
     },
     { id: 'history', label: 'История', icon: History },
     {
@@ -45,7 +45,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       label: 'Чат',
       icon: MessageCircle,
       badge: unreadChatCount > 0 ? unreadChatCount : undefined,
-      badgeColor: 'bg-emerald-500',
+      badgeColor: 'bg-emerald-700',
     },
     { id: 'cabinet', label: 'Кабинет', icon: User },
   ];
