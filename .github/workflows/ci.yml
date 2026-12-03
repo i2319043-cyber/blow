@@ -433,3 +433,8 @@ jobs:
           else
             echo "OK: старт с дефолтным конфигом отклонён"
           fi
+
+  ephemeral-vps-smoke:
+    name: ephemeral GitHub VM · end-to-end deployment
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/vps-smoke.yml

@@ -1,0 +1,197 @@
+# Одноразовый production-подобный стенд на GitHub-hosted VM.
+# Запуск вручную: Actions → Ephemeral VPS smoke → Run workflow.
+# Это временный runner, не постоянный VPS: вся VM удаляется GitHub после job.
+name: Ephemeral VPS smoke
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vps-smoke:
+    name: Docker + HTTPS proxy + user flow + backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: 03_Исходный_код_Android_PWA_opciya
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Подготовка одноразовых тестовых секретов
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp deploy/opciya.env.example deploy/.env
+          printf '%s' 'GitHub-VPS-Smoke-Only-123!' | node scripts/gen-manager-credentials.mjs boss > "$RUNNER_TEMP/manager.env"
+          node scripts/gen-vapid.mjs mailto:ci@example.test > "$RUNNER_TEMP/vapid.env"
+          export SESSION_SECRET="$(openssl rand -hex 32)"
+          export ALLOWED_ORIGINS='https://opciya.test'
+          export STORE_SAVE_DEBOUNCE_MS=2000
+          export LOG_FORMAT=json
+          export VAPID_SUBJECT=mailto:ci@example.test
+          export MANAGER_LOGIN=boss
+          export MANAGER_PASSWORD='GitHub-VPS-Smoke-Only-123!'
+          export MANAGER_PASSWORD_HASH="$(sed -n 's/^MANAGER_PASSWORD_HASH=//p' "$RUNNER_TEMP/manager.env")"
+          export MANAGER_TOTP_SECRET="$(sed -n 's/^MANAGER_TOTP_SECRET=//p' "$RUNNER_TEMP/manager.env")"
+          export VAPID_PUBLIC_KEY="$(sed -n 's/^VAPID_PUBLIC_KEY=//p' "$RUNNER_TEMP/vapid.env")"
+          export VAPID_PRIVATE_KEY="$(sed -n 's/^VAPID_PRIVATE_KEY=//p' "$RUNNER_TEMP/vapid.env")"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          path = Path('deploy/.env')
+          overrides = {
+              'SESSION_SECRET', 'ALLOWED_ORIGINS', 'STORE_SAVE_DEBOUNCE_MS', 'LOG_FORMAT',
+              'VAPID_SUBJECT', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY',
+              'MANAGER_LOGIN', 'MANAGER_PASSWORD_HASH', 'MANAGER_TOTP_SECRET',
+          }
+          lines = [line for line in path.read_text().splitlines()
+                   if not any(line.startswith(key + '=') for key in overrides)]
+          lines += [f'{key}={os.environ[key]}' for key in sorted(overrides)]
+          path.write_text('\n'.join(lines) + '\n')
+          path.chmod(0o600)
+          PY
+          # Temporary local TLS site; no real DNS or public certificate is needed.
+          mkdir -p .preview/caddy-data .preview/caddy-config
+          cat > .preview/Caddyfile.vps-smoke <<'CADDY'
+          {
+            local_certs
+          }
+          opciya.test {
+            tls internal
+            reverse_proxy api:3001
+          }
+          CADDY
+
+      - name: Build and start API on the ephemeral VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose -f deploy/docker-compose.yml config -q
+          docker compose -f deploy/docker-compose.yml build api
+          docker compose -f deploy/docker-compose.yml up -d api
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3001/api/v1/ready > "$RUNNER_TEMP/ready.json" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          grep -q '"ready":true' "$RUNNER_TEMP/ready.json"
+          test "$(docker compose -f deploy/docker-compose.yml exec -T api id -u | tr -d '\r')" = 1000
+          echo 'API ready; runtime user is non-root (UID 1000).'
+
+      - name: Start Caddy and verify HTTPS routing
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name opciya-caddy-vps-smoke \
+            --network opciya_default \
+            -p 127.0.0.1:8443:443 \
+            -v "$PWD/.preview/Caddyfile.vps-smoke:/etc/caddy/Caddyfile:ro" \
+            -v "$PWD/.preview/caddy-data:/data" \
+            -v "$PWD/.preview/caddy-config:/config" \
+            caddy:2-alpine
+          ok=0
+          for i in $(seq 1 40); do
+            if curl -kfsS --resolve opciya.test:8443:127.0.0.1 \
+              https://opciya.test:8443/api/v1/ready > "$RUNNER_TEMP/https-ready.json" 2>/dev/null; then
+              ok=1; break
+            fi
+            sleep 2
+          done
+          test "$ok" = 1
+          grep -q '"ready":true' "$RUNNER_TEMP/https-ready.json"
+          curl -kfsS --resolve opciya.test:8443:127.0.0.1 https://opciya.test:8443/ | grep -q 'id="root"'
+          curl -kfsS --resolve opciya.test:8443:127.0.0.1 https://opciya.test:8443/manifest.json >/dev/null
+          echo 'HTTPS through Caddy, API readiness, SPA root and manifest: OK.'
+
+      - name: Exercise manager, invite, registration and account export over HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=https://opciya.test:8443
+          CURL=(curl -kfsS --resolve opciya.test:8443:127.0.0.1)
+          TOTP_SECRET="$(sed -n 's/^MANAGER_TOTP_SECRET=//p' "$RUNNER_TEMP/manager.env")"
+          TOTP="$(python3 - "$TOTP_SECRET" <<'PY'
+          import base64, hashlib, hmac, struct, sys, time
+          key = base64.b32decode(sys.argv[1], casefold=True)
+          counter = int(time.time()) // 30
+          digest = hmac.new(key, struct.pack('>Q', counter), hashlib.sha1).digest()
+          offset = digest[-1] & 0x0f
+          code = (struct.unpack('>I', digest[offset:offset+4])[0] & 0x7fffffff) % 1_000_000
+          print(f'{code:06d}')
+          PY
+          )"
+          "${CURL[@]}" -X POST "$BASE/api/v1/auth/manager-session" \
+            -H 'content-type: application/json' \
+            -d "{\"login\":\"boss\",\"password\":\"GitHub-VPS-Smoke-Only-123!\",\"totp\":\"$TOTP\"}" \
+            > "$RUNNER_TEMP/manager.json"
+          MANAGER_TOKEN="$(python3 -c "import json; print(json.load(open('$RUNNER_TEMP/manager.json'))['sessionToken'])")"
+          "${CURL[@]}" -X POST "$BASE/api/v1/manager/invites" \
+            -H "Authorization: Bearer $MANAGER_TOKEN" -H 'content-type: application/json' \
+            -d '{"count":1,"note":"ephemeral GitHub VM smoke","days":1}' \
+            > "$RUNNER_TEMP/invite.json"
+          INVITE="$(python3 -c "import json; print(json.load(open('$RUNNER_TEMP/invite.json'))['invites'][0]['code'])")"
+          "${CURL[@]}" -X POST "$BASE/api/v1/auth/register" \
+            -H 'content-type: application/json' \
+            -d "{\"inviteCode\":\"$INVITE\",\"login\":\"vpssmokeuser\",\"password\":\"VpsSmoke-User-Only-123!\",\"displayName\":\"VPS Smoke\",\"contact\":\"vpssmoke@example.test\",\"consent152Fz\":true,\"acceptEduMode\":true}" \
+            > "$RUNNER_TEMP/user.json"
+          USER_TOKEN="$(python3 -c "import json; print(json.load(open('$RUNNER_TEMP/user.json'))['sessionToken'])")"
+          "${CURL[@]}" "$BASE/api/v1/account/export.json" \
+            -H "Authorization: Bearer $USER_TOKEN" > "$RUNNER_TEMP/export.json"
+          python3 - "$RUNNER_TEMP/export.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          assert data, 'empty account export'
+          PY
+          echo 'Manager TOTP login, invite issue, participant signup and export over HTTPS: OK.'
+
+      - name: Backup, permissions and restart persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo install -d -o 1000 -g 1000 /var/backups/opciya
+          docker compose -f deploy/docker-compose.yml run --rm backup
+          test "$(sudo stat -c '%a' /var/backups/opciya)" = 700
+          BACKUP="$(sudo find /var/backups/opciya -maxdepth 1 -name '*.sqlite.gz' -print -quit)"
+          test -n "$BACKUP"
+          test "$(sudo stat -c '%a' "$BACKUP")" = 600
+          sudo gzip -t "$BACKUP"
+          docker compose -f deploy/docker-compose.yml stop api
+          docker compose -f deploy/docker-compose.yml start api
+          ok=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:3001/api/v1/ready > "$RUNNER_TEMP/restarted.json" 2>/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          test "$ok" = 1
+          curl -fsS http://127.0.0.1:3001/api/v1/health > "$RUNNER_TEMP/health.json"
+          python3 - "$RUNNER_TEMP/health.json" <<'PY'
+          import json, sys
+          health = json.load(open(sys.argv[1]))
+          assert health['storage']['users'] >= 1, 'signup was lost after restart'
+          assert health['storage']['journalMode'] == 'wal'
+          PY
+          echo 'Encrypted transport smoke passed; backup gzip valid (0700/0600); user persists after restart.'
+
+      - name: Diagnostics if the ephemeral VM smoke test fails
+        if: failure()
+        shell: bash
+        run: |
+          docker logs --tail=100 opciya-caddy-vps-smoke 2>&1 || true
+          docker compose -f deploy/docker-compose.yml logs --no-color --tail=100 api 2>&1 || true
+
+      - name: Cleanup ephemeral services and credentials
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f opciya-caddy-vps-smoke >/dev/null 2>&1 || true
+          docker compose -f deploy/docker-compose.yml down -v >/dev/null 2>&1 || true
+          rm -f deploy/.env
+          sudo rm -rf /var/backups/opciya || true
+          rm -rf .preview/caddy-data .preview/caddy-config .preview/Caddyfile.vps-smoke
