@@ -378,7 +378,8 @@ jobs:
         # deploy/.env → docker compose up. Caddy не поднимаем (нужен реальный домен),
         # проверяем сервис api и readiness.
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; echo "::error::compose smoke failed at line ${LINENO}: ${BASH_COMMAND}"; docker compose -f deploy/docker-compose.yml logs --no-color api 2>&1 || true; exit "$rc"' ERR
           cp deploy/opciya.env.example deploy/.env
           sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -hex 32)|" deploy/.env
           sed -i "s|^MANAGER_PASSWORD_HASH=.*|MANAGER_PASSWORD_HASH=scrypt\$00112233445566778899aabbccddeeff\$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|" deploy/.env
