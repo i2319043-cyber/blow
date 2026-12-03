@@ -163,6 +163,7 @@ SRC_DIR="$APP_DIR/03_Исходный_код_Android_PWA_opciya"
 log "шаг 4/8: конфигурация и секреты"
 ENV_FILE="$SRC_DIR/deploy/.env"
 CADDYFILE="$SRC_DIR/deploy/Caddyfile"
+CADDYFILE_SYSTEMD="$SRC_DIR/deploy/Caddyfile.systemd"
 
 # Вспомогательная функция: выполнить node-скрипт из репозитория (без зависимостей).
 node_script() {
@@ -230,12 +231,25 @@ if [ "$DRY_RUN" = "1" ]; then
 elif grep -q "opciya.example.com" "$CADDYFILE"; then
   sed -i "s|opciya.example.com|$DOMAIN|g" "$CADDYFILE"
 fi
-[ "$DRY_RUN" = "1" ] || sed -i "s|email admin@example.com|email $EMAIL|" "$CADDYFILE"
+if [ "$DRY_RUN" = "1" ]; then
+  printf '  + заменить домен и контакт ACME в Caddyfile.systemd на %s / %s\n' "$DOMAIN" "$EMAIL"
+else
+  if grep -q "opciya.example.com" "$CADDYFILE_SYSTEMD"; then
+    sed -i "s|opciya.example.com|$DOMAIN|g" "$CADDYFILE_SYSTEMD"
+  fi
+  sed -i "s|email admin@example.com.*|email $EMAIL|" "$CADDYFILE_SYSTEMD"
+  sed -i "s|email admin@example.com.*|email $EMAIL|" "$CADDYFILE"
+fi
 
 # --------------------------------------------------------------- 5. запуск
 log "шаг 5/8: сборка и запуск"
 if [ "$MODE" = "docker" ]; then
-  run_sh "cd '$SRC_DIR' && docker compose -f deploy/docker-compose.yml up -d --build"
+  # Сначала пересобираем runtime-образ (теперь процесс работает как UID 1000),
+  # затем приводим существующий named volume к этому UID. Это безопасно для
+  # данных и нужно при переходе со старой версии, где контейнер был root.
+  run_sh "cd '$SRC_DIR' && docker compose -f deploy/docker-compose.yml build api"
+  run_sh "cd '$SRC_DIR' && docker compose -f deploy/docker-compose.yml run --rm --no-deps --user 0:0 --entrypoint chown api -R 1000:1000 /data"
+  run_sh "cd '$SRC_DIR' && docker compose -f deploy/docker-compose.yml up -d"
 else
   log "systemd-режим: сборка на хосте"
   run_sh "cd '$SRC_DIR' && npm ci --no-audit --no-fund && npm run build && npm ci --omit=dev --no-audit --no-fund"
@@ -248,7 +262,7 @@ else
   run_sh "cp '$SRC_DIR/deploy/opciya.service' /etc/systemd/system/opciya.service"
   run systemctl daemon-reload
   run systemctl enable --now opciya
-  run_sh "cp '$CADDYFILE' /etc/caddy/Caddyfile && systemctl reload caddy || systemctl restart caddy"
+  run_sh "cp '$CADDYFILE_SYSTEMD' /etc/caddy/Caddyfile && systemctl reload caddy || systemctl restart caddy"
 fi
 
 # ------------------------------------------------------------- 6. проверка
@@ -280,6 +294,9 @@ log "шаг 7/8: бэкап данных"
 BACKUP_DIR="/var/backups/opciya"
 run_sh "mkdir -p '$BACKUP_DIR'"
 if [ "$MODE" = "docker" ]; then
+  # Официальный node:22 запускает приложение как UID 1000; backup-контейнер
+  # тоже непривилегированный и должен иметь доступ к host bind mount.
+  run_sh "chown -R 1000:1000 '$BACKUP_DIR'"
   BACKUP_CMD="cd $SRC_DIR && docker compose -f deploy/docker-compose.yml run --rm backup >> /var/log/opciya-backup.log 2>&1"
 else
   BACKUP_CMD="cd $SRC_DIR && node deploy/backup.mjs /var/lib/opciya/store.sqlite $BACKUP_DIR >> /var/log/opciya-backup.log 2>&1"

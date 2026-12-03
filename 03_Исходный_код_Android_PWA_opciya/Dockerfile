@@ -32,7 +32,14 @@ COPY public ./public
 # deploy/backup.mjs нужен сервису `backup` из docker-compose (см. deploy/README.md)
 COPY deploy ./deploy
 
-# Данные (SQLite) живут в томе: образ можно пересобирать без потери истории
+# Каталог данных доступен непривилегированному пользователю runtime.
+RUN mkdir -p /data && chown node:node /data
+
+# Контейнер приложения не должен работать от root.
+USER node
+
+# Данные (SQLite) живут в томе: образ можно пересобирать без потери истории.
+# Compose публикует API только на loopback хоста для локальной диагностики.
 VOLUME ["/data"]
 EXPOSE 3001
 

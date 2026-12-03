@@ -102,8 +102,8 @@ grep MANAGER_TOTP_SECRET /opt/opciya/03_Исходный_код_Android_PWA_opci
 Добавьте его в Google Authenticator / Aegis / 1Password вручную:
 issuer `Опция`, аккаунт `boss`, тип «по времени», 6 цифр, 30 секунд.
 
-Если TOTP не нужен — удалите строку `MANAGER_TOTP_SECRET` из `.env` и
-перезапустите: `docker compose -f deploy/docker-compose.yml up -d`.
+Для production не отключайте TOTP. Если при тестовой установке меняли эту настройку,
+верните секрет TOTP и проверьте вход руководителя до приглашения пользователей.
 
 ---
 
@@ -343,7 +343,10 @@ cd $SRC
 
 # обновление после git push
 git fetch --depth=1 origin main && git checkout -q FETCH_HEAD
-docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml build api
+# Однократная миграция прав старого named volume root → UID 1000:
+docker compose -f deploy/docker-compose.yml run --rm --no-deps --user 0:0 --entrypoint chown api -R 1000:1000 /data
+docker compose -f deploy/docker-compose.yml up -d
 
 # логи (последние 100 строк)
 docker compose -f deploy/docker-compose.yml logs --tail=100 api
@@ -410,6 +413,5 @@ Caddy из пакетов, файл окружения `/etc/opciya.env`, дан
 ## Что не делает скрипт (осознанно)
 
 - не настраивает файрвол и fail2ban — это политика провайдера/владельца;
-- не включает mTLS для `/api/v1/manager/*` — инструкция в `deploy/Caddyfile`
-  (раскомментировать после генерации клиентских сертификатов);
+- не настраивает VPN/IP allowlist и отдельную схему mTLS для административного доступа;
 - не переносит данные со стенда — перенос описан через `backup.mjs` и том.

@@ -6,6 +6,8 @@
 Дальше в этом файле — ручные варианты (Docker Compose и systemd) и детали
 конфигурации на случай, если автоматический скрипт не подходит.
 
+Актуальный аудит блокеров перед production: [`docs/PRODUCTION_READINESS.md`](../docs/PRODUCTION_READINESS.md).
+
 ## Ручные варианты: Docker Compose и systemd
 
 Решение и обоснование — `docs/ADR-001-hosting-1000-users.md` (в каталоге приложения).
@@ -30,14 +32,19 @@
 ```bash
 git clone <repo> /opt/opciya-src && cd /opt/opciya-src
 cp deploy/opciya.env.example deploy/.env
-$EDITOR deploy/.env                      # SESSION_SECRET, MANAGER_DEMO_CODE
+$EDITOR deploy/.env                      # SESSION_SECRET, MANAGER_* (пароль-хеш + TOTP)
 $EDITOR deploy/Caddyfile                 # заменить opciya.example.com на домен
-docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml build api
+# Однократная миграция прав существующего тома (безопасно и для нового тома)
+docker compose -f deploy/docker-compose.yml run --rm --no-deps --user 0:0 --entrypoint chown api -R 1000:1000 /data
+docker compose -f deploy/docker-compose.yml up -d
 docker compose -f deploy/docker-compose.yml ps
 curl -fsS https://ВАШ-ДОМЕН/api/v1/health
 ```
 
-Caddy сам получит сертификат. Данные — в томе `opciya-data` (внутри `/data`).
+Caddy сам получит сертификат. Для Docker используется `deploy/Caddyfile` с upstream
+`api:3001` внутри сети Compose. API-порт опубликован только на loopback хоста. Данные — в томе
+`opciya-data` (внутри `/data`).
 
 ### Web Push (v3.19): уведомления на телефон
 
@@ -87,7 +94,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now opciya
 systemctl status opciya
 ```
 
-Caddy ставится штатно (`apt install caddy`), конфиг — `deploy/Caddyfile` в `/etc/caddy/Caddyfile`.
+Caddy ставится штатно (`apt install caddy`), конфиг для systemd —
+`deploy/Caddyfile.systemd` в `/etc/caddy/Caddyfile` (upstream `127.0.0.1:3001`).
+Не используйте Docker-вариант `deploy/Caddyfile` для host Caddy и наоборот.
 
 ## Доступ пользователей: инвайты (Приложение №1)
 
@@ -165,8 +174,20 @@ API входа: `POST /api/v1/auth/manager-session {login, password, totp}` →
 
 ## Обновление (2–5 секунд простоя)
 
+Для systemd:
+
 ```bash
 cd /opt/opciya && git pull && npm ci && npm run build && sudo systemctl restart opciya
+```
+
+Для Docker обновляйте образ отдельно. При переходе со старого root-контейнера
+однократно переназначьте владельца тома:
+
+```bash
+cd /opt/opciya
+docker compose -f deploy/docker-compose.yml build api
+docker compose -f deploy/docker-compose.yml run --rm --no-deps --user 0:0 --entrypoint chown api -R 1000:1000 /data
+docker compose -f deploy/docker-compose.yml up -d
 ```
 
 Что происходит с прогнозами в окне перезапуска: если первый валидный тик после экспирации приходит
@@ -181,12 +202,17 @@ cd /opt/opciya && git pull && npm ci && npm run build && sudo systemctl restart 
 
 ```bash
 sudo mkdir -p /var/backups/opciya && sudo chown opciya:opciya /var/backups/opciya
-# cron для пользователя opciya:
+# Для Docker backup-контейнер работает как UID 1000:
+# sudo chown -R 1000:1000 /var/backups/opciya
+# cron для пользователя opciya (systemd-вариант):
 30 3 * * * /usr/bin/node /opt/opciya/deploy/backup.mjs /var/lib/opciya/store.sqlite /var/backups/opciya >> /var/log/opciya-backup.log 2>&1
 ```
 
 `backup.mjs` делает `VACUUM INTO` (консистентный снимок работающей базы), сжимает gzip и хранит 7 копий.
-Копии обязательно уносить с сервера (S3-совместимое хранилище, `rsync` на второй хост).
+Каталог закрывается правами `0700`, файлы создаются с правами `0600`. В Docker каталогу нужен владелец
+UID:GID `1000:1000`; systemd-варианту — пользователь `opciya`. **Эта задача пока пишет только локальные
+копии.** Для production обязательно отдельно настроить и проверить копирование за пределы VPS
+(S3-совместимое хранилище или второй хост); потеря всего VPS иначе означает потерю и базы, и копий.
 
 Восстановление:
 
@@ -213,19 +239,13 @@ sudo systemctl start opciya && curl -fsS http://127.0.0.1:3001/api/v1/health
 Полезные поля `/api/v1/health`: `storage.backend`, `storage.journalMode`, `auth.activeRefreshTokens`,
 `rateLimit.backend`, `system.feedMode`, `system.lastTickAgeMs`.
 
-## mTLS для админ-приложения (опционально, но рекомендуется)
+## Дополнительная защита админ-доступа
 
-```bash
-# 1) собственный CA
-openssl req -x509 -newkey rsa:4096 -days 3650 -nodes -keyout manager-ca.key -out manager-ca.crt -subj "/CN=Opciya Manager CA"
-# 2) сертификат устройства руководителя
-openssl req -newkey rsa:4096 -nodes -keyout manager.key -out manager.csr -subj "/CN=manager-1"
-openssl x509 -req -in manager.csr -CA manager-ca.crt -CAkey manager-ca.key -CAcreateserial -days 365 -out manager.crt
-# 3) положить manager-ca.crt в deploy/certs/ и раскомментировать блок @manager в Caddyfile
-```
-
-`manager.key` (PKCS#12 для установки на устройство) — единственная копия; при потере устройства
-сертификат отзывается заменой CA-файла.
+Вход руководителя защищён паролем и TOTP. Для дополнительного сетевого барьера
+используйте VPN или firewall/IP allowlist у хостера. Готовой path-specific mTLS
+конфигурации в Caddy здесь нет: `client_auth` задаётся на уровне TLS-сайта, а не
+внутри `handle`. Не включайте старые примеры mTLS простым раскомментированием;
+схему надо спроектировать и проверить отдельно.
 
 ## Чек-лист перед запуском пилота
 

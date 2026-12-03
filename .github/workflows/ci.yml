@@ -389,6 +389,10 @@ jobs:
 
           docker compose -f deploy/docker-compose.yml config -q
           echo "compose config: OK"
+          grep -q 'reverse_proxy api:3001' deploy/Caddyfile
+          grep -q 'reverse_proxy 127.0.0.1:3001' deploy/Caddyfile.systemd
+          docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -v "$PWD/deploy/Caddyfile.systemd:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
           docker compose -f deploy/docker-compose.yml build api
           docker compose -f deploy/docker-compose.yml up -d api
@@ -398,15 +402,24 @@ jobs:
           done
           cat compose-ready.json
           grep -q '"ready":true' compose-ready.json
+          test "$(docker compose -f deploy/docker-compose.yml exec -T api id -u | tr -d '\r')" = "1000"
+          docker compose -f deploy/docker-compose.yml exec -T api sh -c 'test -w /data'
           curl -fsS http://127.0.0.1:3001/api/v1/health | tee compose-health.json
           grep -q '"push":{"enabled":true,"ephemeral":false}' compose-health.json
-          echo "compose up: API готов, Web Push настроен из .env"
+          sudo install -d -o 1000 -g 1000 /var/backups/opciya
+          docker compose -f deploy/docker-compose.yml run --rm backup
+          test "$(stat -c '%a' /var/backups/opciya)" = "700"
+          backup_file=$(find /var/backups/opciya -maxdepth 1 -name '*.sqlite.gz' -print -quit)
+          test -n "$backup_file"
+          test "$(stat -c '%a' "$backup_file")" = "600"
+          echo "compose up + backup: API готов, архив закрыт правами 0600"
 
       - name: Остановка compose
         if: always()
         run: |
           docker compose -f 03_Исходный_код_Android_PWA_opciya/deploy/docker-compose.yml down -v || true
           rm -f 03_Исходный_код_Android_PWA_opciya/deploy/.env || true
+          sudo rm -rf /var/backups/opciya || true
 
       - name: Проверка отказа старта с дефолтным конфигом
         # В прод-режиме без SESSION_SECRET и учётных данных руководителя сервер

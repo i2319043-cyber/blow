@@ -17,10 +17,13 @@
  *   gunzip -c store-<дата>.sqlite.gz > /var/lib/opciya/store.sqlite && systemctl restart opciya
  */
 import { DatabaseSync } from 'node:sqlite';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { createGzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { join, resolve } from 'node:path';
+
+// Backup snapshots contain account and activity data: default to owner-only.
+process.umask(0o077);
 
 const KEEP = 7;
 const src = resolve(process.argv[2] || 'server/data/store.sqlite');
@@ -30,7 +33,8 @@ if (!existsSync(src)) {
   console.error(`[backup] нет базы: ${src}`);
   process.exit(1);
 }
-mkdirSync(outDir, { recursive: true });
+mkdirSync(outDir, { recursive: true, mode: 0o700 });
+chmodSync(outDir, 0o700);
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const snapshot = join(outDir, `store-${stamp}.sqlite`);

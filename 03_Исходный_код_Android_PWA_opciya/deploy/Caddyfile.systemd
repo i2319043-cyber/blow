@@ -1,0 +1,36 @@
+# Caddy: TLS + reverse proxy для «Опции» (ADR-001).
+#
+# Вариант для Caddy на хосте с приложением под systemd.
+# Для Docker Compose используйте Caddyfile (upstream api:3001).
+# Caddy получает/продлевает TLS; статику и SPA-fallback отдаёт Node (dist).
+
+{
+  # bootstrap подставит адрес владельца для ACME.
+  email admin@example.com
+  # Для локальной отладки без реального домена: local_certs
+}
+
+opciya.example.com {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+
+  # Административный API защищён приложением (пароль + TOTP).
+  # Дополнительное mTLS здесь не настроено: client_auth задаётся на TLS-сайте,
+  # а не внутри handle. Не включайте mTLS,
+  # пока не настроена и не проверена отдельная схема маршрутизации/сертификатов.
+
+  # REST (/api) и WebSocket (/ws) — один upstream
+  reverse_proxy 127.0.0.1:3001 {
+    # долгие WS-соединения не должны рваться прокси
+    transport http {
+      read_timeout 0
+      write_timeout 0
+    }
+  }
+}

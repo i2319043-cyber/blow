@@ -38,6 +38,8 @@ services:
       SERVE_STATIC: '1'
     volumes:
       - opciya-data:/data
+    # Loopback нужен для локальной диагностики на хосте. Не публикуется наружу.
+    # Caddy внутри Docker использует DNS-имя сервиса api:3001.
     ports:
       - '127.0.0.1:3001:3001'
     healthcheck:
@@ -46,7 +48,7 @@ services:
           'CMD',
           'node',
           '-e',
-          "fetch('http://127.0.0.1:3001/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://127.0.0.1:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 30s
       timeout: 5s
@@ -165,8 +167,6 @@ services:
       - '443:443/udp'
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # Где лежат сертификаты клиентов руководителя (mTLS), если включено
-      - ./certs:/etc/caddy:ro
       - caddy-data:/data
       - caddy-config:/config
     logging:
@@ -188,9 +188,13 @@ services:
     environment:
       DATA_DIR: /data
       NODE_ENV: production
+    # node (UID 1000) достаточно для чтения SQLite; хостовый каталог
+    # /var/backups/opciya должен принадлежать UID:GID 1000:1000.
+    user: '1000:1000'
     volumes:
+      # SQLite WAL/SHM sidecar access may need directory writes; backup opens DB readOnly.
       - opciya-data:/data
-      # Куда складывать снимки: каталог на хосте
+      # Куда складывать снимки: каталог на хосте, права 1000:1000
       - /var/backups/opciya:/backups
     command: ['node', 'deploy/backup.mjs', '/data/store.sqlite', '/backups']
     restart: 'no'

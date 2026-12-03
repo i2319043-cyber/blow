@@ -1,10 +1,12 @@
 # Caddy: TLS + reverse proxy для «Опции» (ADR-001).
 #
-# Caddy сам получает и продлевает сертификаты Let's Encrypt — отдельный
-# certbot не нужен. Наружу открыты только 80/443, приложение слушает loopback:
-# статику и SPA-fallback отдаёт сам Node (dist), поэтому file_server не нужен.
+# Docker Compose-вариант: Caddy и API находятся в одной приватной сети Compose.
+# Поэтому upstream — имя сервиса api, не 127.0.0.1 (внутри Caddy-контейнера
+# loopback указывает на сам Caddy). Для systemd используйте Caddyfile.systemd.
+# Caddy получает/продлевает TLS; статику и SPA-fallback отдаёт Node (dist).
 
 {
+  # bootstrap подставит адрес владельца для ACME.
   email admin@example.com
   # Для локальной отладки без реального домена: local_certs
 }
@@ -19,24 +21,13 @@ opciya.example.com {
     -Server
   }
 
-  # --- Админ-приложение (Приложение №2) ---
-  # mTLS: клиентский сертификат обязателен. Один сертификат на устройство
-  # руководителя; при увольнении/потере устройства — отозвать.
-  # Раскомментировать после генерации CA и сертификатов:
-  #
-  # @manager path /api/v1/manager/*
-  # handle @manager {
-  #   tls {
-  #     client_auth {
-  #       mode require_and_verify
-  #       trusted_ca_cert_file /etc/caddy/manager-ca.crt
-  #     }
-  #   }
-  #   reverse_proxy 127.0.0.1:3001
-  # }
+  # Административный API защищён приложением (пароль + TOTP).
+  # Дополнительное mTLS здесь не настроено: client_auth задаётся на TLS-сайте,
+  # а не внутри handle. Не включайте mTLS,
+  # пока не настроена и не проверена отдельная схема маршрутизации/сертификатов.
 
   # REST (/api) и WebSocket (/ws) — один upstream
-  reverse_proxy 127.0.0.1:3001 {
+  reverse_proxy api:3001 {
     # долгие WS-соединения не должны рваться прокси
     transport http {
       read_timeout 0
