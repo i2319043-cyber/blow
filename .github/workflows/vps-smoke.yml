@@ -198,4 +198,4 @@ jobs:
           docker compose -f deploy/docker-compose.yml down -v >/dev/null 2>&1 || true
           rm -f deploy/.env
           sudo rm -rf /var/backups/opciya || true
-          rm -rf .preview/caddy-data .preview/caddy-config .preview/Caddyfile.vps-smoke
+          sudo rm -rf .preview/caddy-data .preview/caddy-config .preview/Caddyfile.vps-smoke || true
