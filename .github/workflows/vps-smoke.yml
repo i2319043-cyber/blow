@@ -74,14 +74,14 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          trap 'rc=$?; echo "::error::ephemeral API step failed at line ${LINENO}: ${BASH_COMMAND}"; docker compose -f deploy/docker-compose.yml ps 2>&1 || true; docker compose -f deploy/docker-compose.yml logs --no-color --tail=30 api 2>&1 || true; exit "$rc"' ERR
+          trap 'rc=$?; echo "::error::ephemeral API step failed at line ${LINENO}: ${BASH_COMMAND}"; docker compose -f deploy/docker-compose.yml ps 2>&1 || true; logs=$(docker compose -f deploy/docker-compose.yml logs --no-color --tail=30 api 2>&1 | tr "\\n" ";" | cut -c1-3500); echo "::error::API log tail: $logs"; if [ -f "$RUNNER_TEMP/ready.json" ]; then echo "::error::Readiness response: $(cat "$RUNNER_TEMP/ready.json")"; fi; exit "$rc"' ERR
           echo 'phase: compose config'
           docker compose -f deploy/docker-compose.yml config -q
           echo 'phase: build API image'
           docker compose -f deploy/docker-compose.yml build api
           echo 'phase: start API service'
           docker compose -f deploy/docker-compose.yml up -d api
-          for i in $(seq 1 60); do
+          for i in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:3001/api/v1/ready > "$RUNNER_TEMP/ready.json" 2>/dev/null; then break; fi
             sleep 2
           done
