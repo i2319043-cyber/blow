@@ -51,7 +51,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   ];
 
   return (
-    <nav className="sticky bottom-0 z-30 bg-[#0B1120]/85 backdrop-blur-xl border-t border-slate-800/80 px-1 pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5">
+    <nav className="sticky bottom-0 z-30 bg-[#0B1120]/85 backdrop-blur-xl border-t border-slate-800/80 px-1 pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5 shadow-[0_-14px_34px_-20px_rgba(2,6,23,0.95)]">
       {/* Тонкая цветная линия сверху: связывает панель с фоном приложения */}
       <div className="pointer-events-none absolute inset-x-0 -top-px h-px bg-gradient-to-r from-transparent via-blue-500/40 to-transparent" />
       <div className="grid grid-cols-5 gap-0.5">
@@ -70,14 +70,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               <div
                 className={`relative flex items-center justify-center w-11 h-7 rounded-full transition-all duration-300 ${
                   active
-                    ? 'bg-gradient-to-br from-blue-500/30 to-emerald-400/20 ring-1 ring-sky-400/40 shadow-[0_6px_18px_-10px_rgba(56,189,248,0.9)]'
+                    ? 'bg-gradient-to-br from-sky-400/35 via-blue-500/25 to-emerald-400/25 ring-1 ring-sky-300/50 shadow-[0_10px_24px_-12px_rgba(56,189,248,0.85),inset_0_1px_0_rgba(255,255,255,0.18)]'
                     : ''
                 }`}
               >
                 <Icon className="w-5 h-5" />
                 {item.badge !== undefined && (
                   <span
-                    className={`absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full text-[9.5px] font-bold text-white flex items-center justify-center tabular-nums ${item.badgeColor}`}
+                    className={`absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full text-[9.5px] font-bold text-white flex items-center justify-center tabular-nums ring-1 ring-black/30 shadow-md shadow-black/40 ${item.badgeColor}`}
                   >
                     {item.badge}
                   </span>

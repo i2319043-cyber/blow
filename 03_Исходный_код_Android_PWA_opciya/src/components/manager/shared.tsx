@@ -72,7 +72,7 @@ export const Banner: React.FC<{ tone: 'ok' | 'err'; children: React.ReactNode }>
 );
 
 export const Card: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
-  <section className={`bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5 ${className}`}>
+  <section className={`card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5 ${className}`}>
     {children}
   </section>
 );

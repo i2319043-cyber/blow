@@ -149,7 +149,7 @@
 .theme-light .border-slate-700\/60 {
   border-color: var(--lt-border) !important;
 }
-.theme-light .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-emerald-600):not(.bg-emerald-700):not(.bg-rose-600):not(.bg-rose-700):not(.bg-amber-600):not(.bg-amber-700):not(.bg-sky-600):not(.bg-sky-700),
+.theme-light .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-emerald-600):not(.bg-emerald-700):not(.bg-rose-600):not(.bg-rose-700):not(.bg-amber-600):not(.bg-amber-700):not(.bg-sky-600):not(.bg-sky-700):not(.btn-primary-3d):not(.btn-up-3d):not(.btn-down-3d):not(.btn-neutral-3d):not(.btn-soft-3d),
 .theme-light .text-slate-100,
 .theme-light .text-slate-200 {
   color: var(--lt-text) !important;
@@ -413,6 +413,117 @@
 
 @keyframes btn-sheen-run {
   to { transform: translateX(120%); }
+}
+
+/* ============================================================
+   Тактильная глубина (v3.38): объёмные кнопки и приподнятые
+   карточки. Приём один на всё приложение: верхний блик, нижняя
+   тень внутри и падающая тень снаружи; при нажатии кнопка
+   «продавливается» на 1 px и тень сжимается. Цвета градиентов
+   подобраны так, чтобы белый текст давал ≥ 4.5:1 (axe-core).
+   ============================================================ */
+
+/* Приподнятая карточка: градиентная подложка вместо плоского цвета */
+.card-elevated {
+  background: linear-gradient(165deg, rgba(27, 38, 64, 0.92), rgba(19, 28, 49, 0.78));
+  border: 1px solid rgba(100, 116, 139, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(2, 6, 23, 0.35),
+    0 14px 30px -22px rgba(2, 6, 23, 0.85);
+}
+
+.theme-light .card-elevated {
+  background: linear-gradient(165deg, #ffffff, #eef2f7);
+  border-color: rgba(148, 163, 184, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 14px 28px -24px rgba(15, 23, 42, 0.45);
+}
+
+/* База объёмной кнопки: рамка, блик сверху, тень снизу */
+.btn-3d {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -2px 0 rgba(2, 6, 23, 0.28),
+    0 10px 22px -12px rgba(2, 6, 23, 0.85);
+  transform: translateY(0);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+
+.btn-3d:hover {
+  filter: brightness(1.06);
+}
+
+.btn-3d:active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(2, 6, 23, 0.3),
+    0 5px 12px -10px rgba(2, 6, 23, 0.85);
+}
+
+.btn-3d:disabled {
+  transform: none;
+  box-shadow: none;
+  filter: none;
+}
+
+/* Цветные варианты: градиент сверху вниз, белый текст ≥ 4.5:1 */
+.btn-primary-3d {
+  background: linear-gradient(180deg, #3b82f6, #1d4ed8 55%, #1e40af);
+  color: #ffffff;
+}
+
+.btn-up-3d {
+  background: linear-gradient(180deg, #10b981, #047857 55%, #065f46);
+  color: #ffffff;
+}
+
+.btn-down-3d {
+  background: linear-gradient(180deg, #f43f5e, #be123c 55%, #9f1239);
+  color: #ffffff;
+}
+
+.btn-neutral-3d {
+  background: linear-gradient(180deg, #1e293b, #0f172a);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.btn-soft-3d {
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.3), rgba(37, 99, 235, 0.16));
+  color: #bfdbfe;
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+/*
+ * Светлая тема: объёмные кнопки остаются тёмными (как и раньше, акцентные
+ * плашки не перекрашиваются), поэтому их светлый текст нужно защитить от
+ * правила `.theme-light .text-white:not(...)`, которое иначе сделает его
+ * тёмным на тёмном градиенте. См. предупреждение у того правила (v3.37).
+ */
+.theme-light .btn-primary-3d,
+.theme-light .btn-up-3d,
+.theme-light .btn-down-3d,
+.theme-light .btn-neutral-3d,
+.theme-light .btn-soft-3d {
+  color: #ffffff !important;
+}
+.theme-light .btn-neutral-3d {
+  color: #e2e8f0 !important;
+}
+.theme-light .btn-soft-3d {
+  color: #bfdbfe !important;
+}
+.theme-light .btn-3d {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -2px 0 rgba(2, 6, 23, 0.28),
+    0 10px 20px -14px rgba(15, 23, 42, 0.6);
 }
 
 /* --- Заставка ---------------------------------------------- */

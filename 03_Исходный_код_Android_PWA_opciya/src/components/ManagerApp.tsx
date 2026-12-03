@@ -192,7 +192,7 @@ export const ManagerApp: React.FC = () => {
             <button
               type="submit"
               disabled={authBusy || (!demoMode && (!login.trim() || !password))}
-              className="btn-sheen w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-sm font-bold text-white cursor-pointer disabled:opacity-50 shadow-lg shadow-indigo-950/50 transition"
+              className="btn-3d btn-sheen w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-sm font-bold text-white cursor-pointer disabled:opacity-50"
             >
               {authBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
               Войти

@@ -133,7 +133,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
         </div>
       )}
       {/* Row 1: Amount (Points) + Quick Presets */}
-      <div className="bg-[#131C31] rounded-2xl p-2.5 border border-slate-800">
+      <div className="card-elevated bg-[#131C31] rounded-2xl p-2.5 border border-slate-800">
         <div className="flex items-center justify-between gap-2">
           <div className="flex-1 min-w-0">
             {/* Подпись связана с полем через htmlFor: до v3.33 она стояла рядом,
@@ -166,7 +166,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
                     key={preset.label}
                     type="button"
                     onClick={preset.fn}
-                    className="px-2 py-1.5 rounded-lg bg-[#1B2640] hover:bg-slate-700 text-[11px] font-semibold text-blue-300 transition cursor-pointer shrink-0"
+                    className="btn-3d btn-neutral-3d px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
                   >
                     {preset.label}
                   </button>
@@ -192,7 +192,7 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
       </div>
 
       {/* Row 2: 10 Expiration Durations (30с – 6ч) */}
-      <div className="bg-[#131C31] rounded-2xl p-2.5 border border-slate-800">
+      <div className="card-elevated bg-[#131C31] rounded-2xl p-2.5 border border-slate-800">
         <div className="flex items-center justify-between mb-1.5">
           <span className="flex items-center gap-1 text-[10px] uppercase tracking-wider font-semibold text-slate-400">
             <Clock className="w-3 h-3 text-blue-400" />
@@ -210,8 +210,8 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
                 onClick={() => onChangeDuration(d.sec)}
                 className={`py-1.5 rounded-xl text-xs font-bold tabular-nums transition cursor-pointer ${
                   active
-                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-900/50'
-                    : 'bg-[#0B1120] text-slate-300 hover:bg-[#1B2640] border border-slate-800'
+                    ? 'btn-3d btn-primary-3d'
+                    : 'btn-3d bg-[#0B1120] text-slate-300 hover:bg-[#1B2640] border border-slate-800'
                 }`}
               >
                 {d.short}
@@ -228,8 +228,8 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
           onClick={() => onChangeDirection('HIGHER')}
           className={`flex flex-col items-center justify-center py-2.5 px-2 rounded-2xl border transition cursor-pointer active:scale-[0.98] ${
             direction === 'HIGHER'
-              ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300 shadow-md shadow-emerald-950/60'
-              : 'bg-[#131C31] border-slate-800 text-slate-300 hover:border-emerald-700/70'
+              ? 'btn-3d btn-up-3d'
+              : 'card-elevated bg-[#131C31] border-slate-800 text-slate-300 hover:border-emerald-700/70'
           }`}
         >
           <TrendingUp className="w-5 h-5 mb-0.5 text-emerald-400" />
@@ -242,8 +242,8 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
           onClick={() => onChangeDirection('CORRIDOR')}
           className={`flex flex-col items-center justify-center py-2.5 px-2 rounded-2xl border transition cursor-pointer active:scale-[0.98] ${
             direction === 'CORRIDOR'
-              ? 'bg-blue-600/25 border-blue-400 text-blue-200 shadow-md shadow-blue-950/60'
-              : 'bg-[#131C31] border-slate-800 text-slate-300 hover:border-blue-700/70'
+              ? 'btn-3d btn-primary-3d'
+              : 'card-elevated bg-[#131C31] border-slate-800 text-slate-300 hover:border-blue-700/70'
           }`}
         >
           <MoveHorizontal className="w-5 h-5 mb-0.5 text-blue-400" />
@@ -256,8 +256,8 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
           onClick={() => onChangeDirection('LOWER')}
           className={`flex flex-col items-center justify-center py-2.5 px-2 rounded-2xl border transition cursor-pointer active:scale-[0.98] ${
             direction === 'LOWER'
-              ? 'bg-rose-600/25 border-rose-400 text-rose-300 shadow-md shadow-rose-950/60'
-              : 'bg-[#131C31] border-slate-800 text-slate-300 hover:border-rose-700/70'
+              ? 'btn-3d btn-down-3d'
+              : 'card-elevated bg-[#131C31] border-slate-800 text-slate-300 hover:border-rose-700/70'
           }`}
         >
           <TrendingDown className="w-5 h-5 mb-0.5 text-rose-400" />
@@ -393,16 +393,17 @@ export const ForecastPanel: React.FC<ForecastPanelProps> = ({
         type="button"
         disabled={!canSubmit}
         onClick={handlePrimaryClick}
-        className={`w-full py-3.5 rounded-2xl text-sm font-extrabold tracking-wide transition flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-[0.99] ${
+        className={`btn-3d btn-sheen w-full py-3.5 rounded-2xl text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 cursor-pointer ${
           !canSubmit
-            ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed shadow-none'
+            ? 'btn-neutral-3d cursor-not-allowed opacity-70'
             : direction === 'HIGHER'
-              // Оттенок 700, а не 600: белый текст на emerald-600 даёт 3.65:1,
-              // на 700 — 5.9:1. Кнопка главная, экономить на читаемости нельзя.
-              ? 'bg-emerald-700 hover:bg-emerald-600 text-white shadow-emerald-950/70'
+              // Градиент btn-up-3d: белый текст на нём даёт ≥ 5.9:1, как и
+              // прежний emerald-700 (v3.38). Кнопка главная — на читаемости
+              // не экономим.
+              ? 'btn-up-3d'
               : direction === 'LOWER'
-                ? 'bg-rose-700 hover:bg-rose-600 text-white shadow-rose-950/70'
-                : 'bg-blue-700 hover:bg-blue-600 text-white shadow-blue-950/70'
+                ? 'btn-down-3d'
+                : 'btn-primary-3d'
         }`}
       >
         {submitting ? (

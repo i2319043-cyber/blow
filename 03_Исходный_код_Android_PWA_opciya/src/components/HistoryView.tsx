@@ -411,7 +411,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setSelectedForecast(f)}
-                    className="w-full text-left bg-[#131C31] hover:bg-[#1B2640] border border-slate-800 rounded-2xl p-3 transition cursor-pointer"
+                    className="card-elevated w-full text-left bg-[#131C31] hover:brightness-110 border border-slate-800 rounded-2xl p-3 transition cursor-pointer active:scale-[0.99]"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">

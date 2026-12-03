@@ -108,7 +108,7 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
 
         {tab === 'calc' ? (
           <div className="space-y-3">
-            <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-3 space-y-2.5">
+            <div className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-slate-300 font-semibold">Доля верных прогнозов (p)</span>
@@ -250,7 +250,7 @@ export const EducationModal: React.FC<EducationModalProps> = ({ open, onClose })
         )}
         {tab === 'checklist' && (
           <div className="space-y-2.5">
-            <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-3">
+            <div className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3">
               <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
                 <span>Дисциплина новичка</span>
                 <span className="tabular-nums text-emerald-400">

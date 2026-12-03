@@ -239,7 +239,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
   return (
     <div className="p-3 space-y-3 pb-6">
       {/* Mode & Menu Switcher Card */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold text-white">Режим работы</span>
           <span
@@ -259,7 +259,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
             onClick={() => onChangeAppMode('EDUCATIONAL')}
             className={`py-2 rounded-lg text-[11.5px] font-bold transition cursor-pointer ${
               appMode === 'EDUCATIONAL'
-                ? 'bg-blue-600 text-white'
+                ? 'btn-3d btn-primary-3d'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -294,7 +294,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
               onClick={() => onChangeMenuLayout('bottom')}
               className={`py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                 menuLayout === 'bottom'
-                  ? 'bg-blue-600 text-white'
+                  ? 'btn-3d btn-primary-3d'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -305,7 +305,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
               onClick={() => onChangeMenuLayout('drawer')}
               className={`py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                 menuLayout === 'drawer'
-                  ? 'bg-blue-600 text-white'
+                  ? 'btn-3d btn-primary-3d'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -316,7 +316,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
       </section>
 
       {/* Android UX & Educational Risk Guardrails */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-xs font-bold text-white">
             <Sliders className="w-4 h-4 text-blue-400" />
@@ -510,7 +510,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
       </section>
 
       {/* Profile Card */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-2xl bg-blue-600/25 border border-blue-500/40 flex items-center justify-center shrink-0">
@@ -570,7 +570,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
       </section>
 
       {/* Legal Scope Transparency Card (No MIR/SBP/Withdrawals) */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-1.5">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-1.5">
         <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
           <Ban className="w-4 h-4 text-amber-400 shrink-0" />
           Финансовые операции исключены (учебный режим)
@@ -583,7 +583,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
       </section>
 
       {/* Free Market Data & QA State Simulator */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold text-white">Источники котировок (бесплатные)</span>
           <span className="text-[10px] font-semibold text-emerald-400">0 ₽ / мес</span>
@@ -714,7 +714,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
       )}
 
       {/* Active Sessions & Security */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
           Безопасность и активные сессии
@@ -752,7 +752,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
       </section>
 
       {/* Уведомления на телефон (Web Push, v3.19) */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
           <BellRing className="w-4 h-4 text-indigo-400" />
           Уведомления на телефон
@@ -842,7 +842,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({
       </section>
 
       {/* Данные и аккаунт (152-ФЗ) */}
-      <section className="bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+      <section className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3.5 space-y-2">
         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
           <User className="w-4 h-4 text-blue-400" />
           Данные и аккаунт

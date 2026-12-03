@@ -124,7 +124,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             return (
               <article
                 key={sig.id}
-                className="bg-[#131C31] border border-slate-800 rounded-2xl p-3 space-y-2"
+                className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-3 space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -225,7 +225,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenOnChart(sig.symbol, sig.durationSec, sig.direction)}
-                  className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-xs font-bold text-blue-300 transition cursor-pointer"
+                  className="btn-3d btn-soft-3d w-full flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
                 >
                   Открыть на графике
                   <ArrowUpRight className="w-3.5 h-3.5" />

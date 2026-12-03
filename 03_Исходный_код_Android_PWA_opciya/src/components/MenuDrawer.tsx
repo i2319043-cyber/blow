@@ -144,7 +144,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </div>
 
         {/* Mode Switcher: Учебный / Реальный (заглушка) */}
-        <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-2.5 space-y-2">
+        <div className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-2.5 space-y-2">
           <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
             Режим работы
           </div>
@@ -220,7 +220,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </div>
 
         {/* Quick Android Ergonomics Toggles */}
-        <div className="bg-[#131C31] border border-slate-800 rounded-2xl p-2.5 space-y-1.5">
+        <div className="card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-2.5 space-y-1.5">
           <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
             Быстрые настройки
           </div>
@@ -330,7 +330,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </div>
 
         {/* Menu Layout Switcher */}
-        <div className="mt-auto bg-[#131C31] border border-slate-800 rounded-2xl p-2.5 space-y-2">
+        <div className="mt-auto card-elevated bg-[#131C31] border border-slate-800 rounded-2xl p-2.5 space-y-2">
           <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
             Переключатель меню
           </div>

@@ -117,7 +117,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onChangeAppMode('EDUCATIONAL')}
             className={`flex items-center gap-1 min-h-7 px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
               !isRealStub
-                ? 'bg-blue-600 text-white shadow-xs'
+                ? 'btn-3d btn-primary-3d'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -185,14 +185,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Menu className="w-4 h-4" />
           </button>
 
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-800 flex items-center justify-center shrink-0 shadow-md shadow-blue-950/50 border border-blue-400/30">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 via-blue-600 to-indigo-800 flex items-center justify-center shrink-0 shadow-[0_8px_18px_-8px_rgba(37,99,235,0.8),inset_0_1px_0_rgba(255,255,255,0.25)] border border-blue-400/40">
             <span className="text-sm font-black text-white tracking-tight">О</span>
           </div>
 
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#131C31] hover:bg-[#1B2640] active:scale-[0.98] border border-slate-700/80 transition cursor-pointer min-w-0"
+            className="card-elevated flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#131C31] hover:bg-[#1B2640] active:scale-[0.98] border border-slate-700/80 transition cursor-pointer min-w-0"
           >
             <div className="text-left min-w-0">
               <div className="flex items-center gap-1">
@@ -229,7 +229,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
           </div>
 
-          <div className="text-right bg-[#131C31] px-2.5 py-1 rounded-xl border border-slate-700/80">
+          <div className="card-elevated text-right bg-[#131C31] px-2.5 py-1 rounded-xl border border-slate-700/80">
             <div className="text-[9px] uppercase tracking-wider text-slate-400 font-semibold leading-none">
               {isRealStub ? 'Реальный режим' : 'Опция · Баланс'}
             </div>
