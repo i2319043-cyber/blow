@@ -43,9 +43,9 @@ function sweep(now: number) {
 }
 
 export function clientKey(req: express.Request): string {
-  const fwd = req.header('x-forwarded-for');
-  const ip = (fwd ? fwd.split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
-  return ip;
+  // req.ip respects the explicitly configured one-hop proxy trust. Never parse
+  // X-Forwarded-For here: direct client input must not choose its own bucket.
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 /** Инкремент в Redis. Возвращает null, если Redis недоступен. */

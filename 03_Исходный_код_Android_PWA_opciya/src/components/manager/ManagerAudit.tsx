@@ -19,6 +19,7 @@ const ACTION_LABEL: Record<AdminAuditEntry['actionType'], string> = {
   CHAT_REPLY: 'Ответ в чате',
   INVITE_CREATED: 'Выдача инвайтов',
   INVITE_REVOKED: 'Отзыв инвайта',
+  BALANCE_ADJUSTMENT: 'Корректировка баланса',
 };
 
 const ACTION_TONE: Record<AdminAuditEntry['actionType'], 'ok' | 'warn' | 'err' | 'muted'> = {
@@ -28,6 +29,7 @@ const ACTION_TONE: Record<AdminAuditEntry['actionType'], 'ok' | 'warn' | 'err' |
   CHAT_REPLY: 'muted',
   INVITE_CREATED: 'ok',
   INVITE_REVOKED: 'warn',
+  BALANCE_ADJUSTMENT: 'warn',
 };
 
 export const ManagerAudit: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost }) => {
@@ -68,7 +70,7 @@ export const ManagerAudit: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
             <button
               type="button"
               onClick={() => void load()}
-              className="flex min-h-7 items-center gap-1 text-[10.5px] text-slate-400 hover:text-slate-200"
+              className="flex min-h-8 items-center gap-1 text-[10.5px] text-slate-400 hover:text-slate-200"
             >
               <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Обновить
             </button>

@@ -26,9 +26,8 @@ const REQUEST_ID_HEADER = 'x-request-id';
 const QUIET_PATHS = new Set(['/api/v1/health', '/api/v1/ready']);
 
 function clientIp(req: express.Request): string {
-  const forwarded = req.header('x-forwarded-for');
-  const raw = forwarded ? forwarded.split(',')[0].trim() : req.socket.remoteAddress;
-  return raw || 'unknown';
+  // Uses the same trusted-proxy policy as rate limiting; raw XFF is untrusted.
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 export interface AccessLogOptions {

@@ -27,6 +27,8 @@ opciya.example.com {
 
   # REST (/api) и WebSocket (/ws) — один upstream
   reverse_proxy 127.0.0.1:3001 {
+    # API доверяет ровно одному proxy hop; не переносим присланный клиентом XFF.
+    header_up X-Forwarded-For {http.request.remote.host}
     # долгие WS-соединения не должны рваться прокси
     transport http {
       read_timeout 0

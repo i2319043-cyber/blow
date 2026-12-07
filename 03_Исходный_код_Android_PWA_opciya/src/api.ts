@@ -560,6 +560,12 @@ export const api = {
     }>(`/api/v1/forecasts/history${qs ? `?${qs}` : ''}`);
   },
 
+  saveForecastReflection: (forecastId: string, reflection: string) =>
+    apiFetch<{ forecast: Forecast }>(
+      `/api/v1/forecasts/${encodeURIComponent(forecastId)}/reflection`,
+      { method: 'PATCH', body: JSON.stringify({ reflection }) },
+    ),
+
   getSignals: (params?: { symbol?: string; direction?: string }) => {
     const q = new URLSearchParams();
     if (params?.symbol && params.symbol !== 'ALL') q.set('symbol', params.symbol);
@@ -644,6 +650,15 @@ export const api = {
     return apiFetch<{ ledger: LedgerEntry[] }>(
       `/api/v1/manager/users/${encodeURIComponent(userId)}/ledger`,
       { headers: { 'x-session-token': token } },
+    );
+  },
+
+  managerAdjustUserBalance: async (userId: string, body: { action: 'ADD' | 'REMOVE'; amount: number; reason: string; requestId: string }) => {
+    const token = await ensureManagerToken();
+    if (!token) throw new Error('Нужен вход руководителя.');
+    return apiFetch<{ balance: number; entry: LedgerEntry }>(
+      `/api/v1/manager/users/${encodeURIComponent(userId)}/balance-adjustments`,
+      { method: 'POST', headers: { 'x-session-token': token }, body: JSON.stringify(body) },
     );
   },
 

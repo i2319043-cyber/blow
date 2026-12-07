@@ -7,6 +7,7 @@ import {
   Radio,
   FlaskConical,
   AlertTriangle,
+  RefreshCw,
   Lock,
   Check,
   Menu,
@@ -36,6 +37,7 @@ interface TopBarProps {
   deviceOffline?: boolean;
   system: SystemStatus | null;
   user: UserAccount | null;
+  onRetryConnection: () => void;
   onSwitchFeedMode: () => void;
   appMode: AppMode;
   onChangeAppMode: (mode: AppMode) => void;
@@ -58,6 +60,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   deviceOffline = false,
   system,
   user,
+  onRetryConnection,
   onSwitchFeedMode,
   appMode,
   onChangeAppMode,
@@ -96,7 +99,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [instruments, favorites, category, searchQuery]);
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0B1120]/80 backdrop-blur-xl border-b border-slate-800/80">
+    <header className="premium-topbar sticky top-0 z-30 bg-[#0B1120]/80 backdrop-blur-xl border-b border-slate-800/80">
       {/* 2 px «свет» по верхней кромке: шапка перестаёт сливаться с контентом */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-blue-600/0 via-sky-400/70 to-emerald-400/0" />
       {/* Mode Switcher Strip: Учебный / Реальный (заглушка) + Free Feed Badge */}
@@ -192,7 +195,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="card-elevated flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#131C31] hover:bg-[#1B2640] active:scale-[0.98] border border-slate-700/80 transition cursor-pointer min-w-0"
+            className="premium-instrument-picker card-elevated flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#131C31] hover:bg-[#1B2640] active:scale-[0.98] border border-slate-700/80 transition cursor-pointer min-w-0"
           >
             <div className="text-left min-w-0">
               <div className="flex items-center gap-1">
@@ -299,7 +302,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       {!isRealStub && !wsConnected && (
         <div className="flex items-center gap-2 px-3 py-1.5 bg-rose-950/90 border-t border-rose-800/70 text-[11px] text-rose-200">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>Нет соединения с сервером. Восстанавливаем связь… Новые прогнозы отключены.</span>
+          <span className="min-w-0 flex-1">Нет соединения с сервером. Восстанавливаем связь… Новые прогнозы отключены.</span>
+          <button type="button" onClick={onRetryConnection} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-lg border border-rose-700/70 px-2 text-[10px] font-bold hover:bg-rose-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300">
+            <RefreshCw className="h-3 w-3" aria-hidden="true" /> Повторить
+          </button>
         </div>
       )}
       {/* Соединение «есть», но данные не идут: Wi-Fi без интернета, залипший
@@ -307,16 +313,31 @@ export const TopBar: React.FC<TopBarProps> = ({
       {!isRealStub && wsConnected && !feedSilent && deviceOffline && (
         <div className="flex items-center gap-2 px-3 py-1.5 bg-rose-950/90 border-t border-rose-800/70 text-[11px] text-rose-200">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>Устройство без сети. Котировки не поступают, новые прогнозы отключены.</span>
+          <span className="min-w-0 flex-1">Устройство без сети. Котировки не поступают, новые прогнозы отключены.</span>
+          <button type="button" onClick={onRetryConnection} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-lg border border-rose-700/70 px-2 text-[10px] font-bold hover:bg-rose-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300">
+            <RefreshCw className="h-3 w-3" aria-hidden="true" /> Повторить
+          </button>
         </div>
       )}
       {!isRealStub && wsConnected && feedSilent && (
         <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-950/90 border-t border-amber-700/70 text-[11px] text-amber-200">
           <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span>
+          <span className="min-w-0 flex-1">
             Котировки не поступают {deviceOffline ? '(нет сети) ' : ''}— последняя цена могла
             устареть. Новые прогнозы отключены до восстановления потока.
           </span>
+          <button type="button" onClick={onRetryConnection} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-lg border border-amber-700/70 px-2 text-[10px] font-bold hover:bg-amber-900/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300">
+            <RefreshCw className="h-3 w-3" aria-hidden="true" /> Повторить
+          </button>
+        </div>
+      )}
+      {!isRealStub && wsConnected && !isBlocked && !isClosed && !deviceOffline && !feedSilent && !tick && (
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-950/90 border-t border-amber-700/70 text-[11px] text-amber-200">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="min-w-0 flex-1">Ждём котировки по выбранному инструменту. Создание прогнозов пока недоступно.</span>
+          <button type="button" onClick={onRetryConnection} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-lg border border-amber-700/70 px-2 text-[10px] font-bold hover:bg-amber-900/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300">
+            <RefreshCw className="h-3 w-3" aria-hidden="true" /> Повторить
+          </button>
         </div>
       )}
       {!isRealStub && wsConnected && isBlocked && (
@@ -331,10 +352,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span>Рынок закрыт. Создание новых прогнозов временно недоступно.</span>
         </div>
       )}
-      {!isRealStub && wsConnected && !isBlocked && !isClosed && isStale && (
+      {!isRealStub && wsConnected && !isBlocked && !isClosed && isStale && !feedSilent && (
         <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-950/90 border-t border-amber-700/70 text-[11px] text-amber-200">
           <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span>Котировки задерживаются (&gt; 2 с). Кнопка прогноза отключена до восстановления потока.</span>
+          <span className="min-w-0 flex-1">Котировки задерживаются (&gt; 2 с). Кнопка прогноза отключена до восстановления потока.</span>
+          <button type="button" onClick={onRetryConnection} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-lg border border-amber-700/70 px-2 text-[10px] font-bold hover:bg-amber-900/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300">
+            <RefreshCw className="h-3 w-3" aria-hidden="true" /> Повторить
+          </button>
         </div>
       )}
 

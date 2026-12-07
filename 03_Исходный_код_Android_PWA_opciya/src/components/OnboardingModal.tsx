@@ -1,18 +1,19 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Info, ArrowRight, KeyRound, Ticket, LogIn, Sparkles } from 'lucide-react';
+import { ShieldCheck, CircleHelp, ArrowRight, KeyRound, Ticket, LogIn, Sparkles } from 'lucide-react';
 import { api, setStoredUserId } from '../api';
 import { Backdrop } from '../brand/Backdrop';
 import { BrandLockup } from '../brand/Logo';
 import { UserAccount } from '../types';
 
 interface OnboardingModalProps {
-  onComplete: (user: UserAccount, balance: number, lockedStake: number) => void;
+  onComplete: (user: UserAccount, balance: number, lockedStake: number, isNewUser: boolean) => void;
 }
 
 type Mode = 'register' | 'login';
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) => {
   const [mode, setMode] = useState<Mode>('register');
+  const [showHowItWorks, setShowHowItWorks] = useState(false);
 
   // Регистрация
   const [inviteCode, setInviteCode] = useState('');
@@ -30,10 +31,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const finish = (res: { user: UserAccount; balance: number; lockedStake: number }) => {
+  const finish = (res: { user: UserAccount; balance: number; lockedStake: number }, isNewUser: boolean) => {
     setStoredUserId(res.user.id);
     localStorage.setItem('opciya_onboarded', '1');
-    onComplete(res.user, res.balance, res.lockedStake);
+    if (isNewUser) localStorage.setItem(`opciya_first_run_pending:${res.user.id}`, '1');
+    onComplete(res.user, res.balance, res.lockedStake, isNewUser);
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -50,7 +52,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
         consent152Fz: consent152,
         acceptEduMode: acceptEdu,
       });
-      finish(res);
+      finish(res, true);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -64,7 +66,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
     setLoading(true);
     try {
       const res = await api.login({ login: loginName.trim(), password: loginPassword });
-      finish(res);
+      finish(res, false);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -109,11 +111,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
           <BrandLockup
             variant="client"
             size={44}
-            subtitle="учебный тренажёр прогнозов"
+            subtitle={null}
             className="justify-center"
           />
           <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-sky-400/25 bg-sky-400/10 px-2.5 py-1 text-[9.5px] font-bold tracking-[0.08em] text-sky-200">
-            <Sparkles className="h-3 w-3" /> ВИРТУАЛЬНЫЕ БАЛЛЫ · БЕЗ ДЕНЕГ
+            <Sparkles className="h-3 w-3" /> 10 РЫНОЧНЫХ ИНСТРУМЕНТОВ
           </div>
           <h2 id="onboarding-title" className="mt-2 text-[24px] leading-tight font-black text-gradient">
             Прогнозы на реальных котировках
@@ -124,16 +126,29 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
           </p>
         </div>
 
-        <div className="mb-4 rounded-xl border border-blue-800/60 bg-blue-950/40 p-3 text-xs text-blue-100 space-y-1.5">
-          <div className="flex items-center gap-1.5 font-bold text-blue-200">
-            <Info className="w-4 h-4 text-blue-400 shrink-0" />
-            Как работает тренажёр
-          </div>
-          <p className="text-[11.5px] leading-relaxed text-slate-300">
-            Все прогнозы («Выше», «Ниже», «Коридор» от 30 с до 6 ч) выполняются на{' '}
-            <strong className="text-white">виртуальные баллы</strong> (старт 10 000 б.) на базе
-            бесплатных рыночных котировок. Баллы нельзя купить, вывести или обменять на деньги.
-          </p>
+        <div className="mb-3">
+          <button
+            type="button"
+            aria-expanded={showHowItWorks}
+            aria-controls="how-it-works-copy"
+            onClick={() => setShowHowItWorks((open) => !open)}
+            className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-sky-400/[0.07] px-3 py-2 text-[11.5px] font-semibold text-sky-200 transition hover:border-sky-300/45 hover:bg-sky-400/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+          >
+            <CircleHelp className="h-4 w-4 shrink-0" />
+            {showHowItWorks ? 'Скрыть описание' : 'Как работает тренажёр?'}
+          </button>
+          {showHowItWorks && (
+            <div
+              id="how-it-works-copy"
+              role="region"
+              aria-label="Описание работы тренажёра"
+              className="mt-2 rounded-xl border border-blue-800/60 bg-blue-950/40 p-3 text-[11.5px] leading-relaxed text-slate-300"
+            >
+              Прогнозируйте направление котировок («Выше», «Ниже» или «Коридор») на сроки от 30
+              секунд до 6 часов. Анализируйте бесплатные рыночные котировки и проверяйте собственные
+              стратегии на виртуальных баллах.
+            </div>
+          )}
         </div>
 
         <div className="flex gap-2 mb-4">

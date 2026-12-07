@@ -31,6 +31,8 @@ import { noteServerTime } from './utils/serverTime';
 import { TickSampler, TickSamples } from './utils/sparkline';
 import { feedState } from './utils/feedWatchdog';
 import { OnboardingModal } from './components/OnboardingModal';
+import { FirstRunGuide } from './components/FirstRunGuide';
+import { SettlementReview } from './components/SettlementReview';
 import { PriceChart, PriceLevel } from './components/PriceChart';
 import { ForecastPanel } from './components/ForecastPanel';
 import { ActiveForecasts } from './components/ActiveForecasts';
@@ -75,6 +77,9 @@ export const App: React.FC = () => {
   const [onboarded, setOnboarded] = useState<boolean>(
     () => localStorage.getItem('opciya_onboarded') === '1',
   );
+  const [firstRunGuideOpen, setFirstRunGuideOpen] = useState(false);
+  const [settlementReviewQueue, setSettlementReviewQueue] = useState<Forecast[]>([]);
+  const [connectionRevision, setConnectionRevision] = useState(0);
   const [androidFrame, setAndroidFrame] = useState<boolean>(true);
   // Стартовая вкладка: ?tab=… из manifest.shortcuts (PWA-ярлыки) или «График»
   // APK: тап по FCM-уведомлению открывает нужный экран, а токен FCM мог
@@ -180,6 +185,14 @@ export const App: React.FC = () => {
   soundEnabledRef.current = soundEnabled;
 
   const [user, setUser] = useState<UserAccount | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    if (localStorage.getItem(`opciya_first_run_pending:${user.id}`) === '1') {
+      setFirstRunGuideOpen(true);
+    }
+  }, [user?.id]);
+
   const [balance, setBalance] = useState<number>(10000);
   const [lockedStake, setLockedStake] = useState<number>(0);
   const [ledgerCount, setLedgerCount] = useState<number>(1);
@@ -265,24 +278,30 @@ export const App: React.FC = () => {
     }, 4200);
   }, []);
 
+  const loadPublicMarketData = useCallback(async () => {
+    try {
+      const instRes = await api.getInstruments();
+      setInstruments(instRes.instruments);
+      const tMap: Record<string, MarketTick> = {};
+      for (const instrument of instRes.instruments) {
+        if (instrument.tick) tMap[instrument.symbol] = instrument.tick;
+      }
+      setTicksMap(tMap);
+      setSystem(instRes.system);
+    } catch (err) {
+      console.error('[market] load error:', err);
+    }
+  }, []);
+
   const loadAccountAndAll = useCallback(async () => {
     try {
-      const [instRes, accRes, actRes, histRes, sigRes, chatRes] = await Promise.all([
-        api.getInstruments(),
+      const [accRes, actRes, histRes, sigRes, chatRes] = await Promise.all([
         api.getAccount(),
         api.getActiveForecasts(),
         api.getHistory(),
         api.getSignals(),
         api.getChatMessages(),
       ]);
-
-      setInstruments(instRes.instruments);
-      const tMap: Record<string, MarketTick> = {};
-      for (const i of instRes.instruments) {
-        if (i.tick) tMap[i.symbol] = i.tick;
-      }
-      setTicksMap(tMap);
-      setSystem(instRes.system);
 
       setUser(accRes.user);
       setBalance(accRes.balance);
@@ -299,9 +318,43 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const applyForecastUpdate = useCallback((forecast: Forecast) => {
+    setHistoryData((previous) => ({
+      ...previous,
+      forecasts: previous.forecasts.some((item) => item.id === forecast.id)
+        ? previous.forecasts.map((item) => item.id === forecast.id ? forecast : item)
+        : [forecast, ...previous.forecasts],
+    }));
+    setSettlementReviewQueue((queue) => queue.map((item) => item.id === forecast.id ? forecast : item));
+  }, []);
+
+  const saveForecastReflection = useCallback(async (forecastId: string, reflection: string) => {
+    const result = await api.saveForecastReflection(forecastId, reflection);
+    applyForecastUpdate(result.forecast);
+    return result.forecast;
+  }, [applyForecastUpdate]);
+
+  const closeSettlementReview = useCallback(() => {
+    setSettlementReviewQueue((queue) => queue.slice(1));
+  }, []);
+
+  const dismissFirstRunGuide = useCallback(() => {
+    if (user?.id) localStorage.removeItem(`opciya_first_run_pending:${user.id}`);
+    setFirstRunGuideOpen(false);
+  }, [user?.id]);
+
+  const openHistoryFromFirstRun = useCallback(() => {
+    setActiveTab('history');
+    dismissFirstRunGuide();
+  }, [dismissFirstRunGuide]);
+
   useEffect(() => {
-    void loadAccountAndAll();
-  }, [loadAccountAndAll]);
+    void loadPublicMarketData();
+  }, [loadPublicMarketData]);
+
+  useEffect(() => {
+    if (onboarded) void loadAccountAndAll();
+  }, [onboarded, loadAccountAndAll]);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -325,6 +378,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     void loadCandles(selectedSymbol, timeframe);
   }, [selectedSymbol, timeframe, loadCandles]);
+
+  const retryMarketData = useCallback(() => {
+    setConnectionRevision((revision) => revision + 1);
+    void loadPublicMarketData();
+    void loadCandles(selectedSymbol, timeframe);
+  }, [loadCandles, loadPublicMarketData, selectedSymbol, timeframe]);
 
   // Refresh candles every 15s so closed candles appear cleanly
   useEffect(() => {
@@ -406,6 +465,7 @@ export const App: React.FC = () => {
               setLedgerCount((c) => c + 1);
             } else if (msg.event === 'FORECAST_SETTLED' && msg.forecast) {
               const f = msg.forecast as Forecast;
+              setSettlementReviewQueue((queue) => queue.some((item) => item.id === f.id) ? queue : [...queue, f]);
               setActiveForecasts((prev) => prev.filter((item) => item.id !== f.id));
               void api.getHistory().then(setHistoryData).catch(() => {});
               setLedgerCount((c) => c + 1);
@@ -488,7 +548,7 @@ export const App: React.FC = () => {
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
     };
-  }, [user?.id, notify]);
+  }, [user?.id, notify, connectionRevision]);
 
   useEffect(() => {
     for (const symbol of Object.keys(ticksMap)) {
@@ -845,6 +905,7 @@ export const App: React.FC = () => {
       });
       setBalance(res.balance);
       setLockedStake(res.lockedStake);
+      if (firstRunGuideOpen) dismissFirstRunGuide();
       haptic('open');
       playSound('open', soundEnabledRef.current);
       notify(
@@ -961,7 +1022,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`min-h-screen bg-[#060B16] flex flex-col items-center justify-start sm:py-3 ${
+      className={`premium-app-root min-h-screen bg-[#060B16] flex flex-col items-center justify-start sm:py-3 ${
         theme === 'light' ? 'theme-light' : ''
       }`}
     >
@@ -995,7 +1056,7 @@ export const App: React.FC = () => {
 
       {/* Main Mobile App Container */}
       <div
-        className={`relative z-[1] w-full flex flex-col bg-[#0B1120]/88 backdrop-blur-[3px] text-slate-100 min-h-screen sm:min-h-[820px] ${
+        className={`premium-app-frame relative z-[1] w-full flex flex-col bg-[#0B1120]/88 backdrop-blur-[3px] text-slate-100 min-h-screen sm:min-h-[820px] ${
           androidFrame
             ? 'max-w-[430px] sm:rounded-[28px] sm:border sm:border-slate-700/80 sm:shadow-2xl sm:shadow-black/80 sm:overflow-hidden'
             : 'max-w-[960px] xl:max-w-[1280px] sm:rounded-2xl sm:border sm:border-slate-800 sm:overflow-hidden'
@@ -1016,6 +1077,7 @@ export const App: React.FC = () => {
           deviceOffline={deviceOffline}
           system={system}
           user={user}
+          onRetryConnection={retryMarketData}
           onSwitchFeedMode={handleSwitchFeedMode}
           appMode={appMode}
           onChangeAppMode={handleChangeAppMode}
@@ -1026,7 +1088,13 @@ export const App: React.FC = () => {
         <main className="flex-1 overflow-y-auto">
           {/* Заголовок для скринридера: визуально его заменяет шапка, но h1 нужен
               на странице (v3.34), и он должен быть внутри landmark-области. */}
-          <h1 className="sr-only">Опция — учебный тренажёр прогнозов</h1>
+          <h1 className="sr-only">Опция</h1>
+          {firstRunGuideOpen && activeTab === 'chart' && (
+            <FirstRunGuide
+              onDismiss={dismissFirstRunGuide}
+              onOpenHistory={openHistoryFromFirstRun}
+            />
+          )}
           {activeTab === 'chart' && (
             <div
               className={`pb-2 ${
@@ -1103,6 +1171,7 @@ export const App: React.FC = () => {
               equityCurve={historyData.equityCurve}
               instruments={enrichedInstruments}
               ledgerCount={ledgerCount}
+              onForecastUpdated={applyForecastUpdate}
             />
           )}
 
@@ -1224,6 +1293,15 @@ export const App: React.FC = () => {
 
       <ToastLayer toasts={toasts} />
 
+      {settlementReviewQueue[0] && (
+        <SettlementReview
+          forecast={settlementReviewQueue[0]}
+          decimals={enrichedInstruments.find((instrument) => instrument.symbol === settlementReviewQueue[0].symbol)?.decimals ?? 5}
+          onSave={saveForecastReflection}
+          onClose={closeSettlementReview}
+        />
+      )}
+
       {!onboarded && (
         <OnboardingModal
           onComplete={(u, bal, locked) => {
@@ -1231,7 +1309,6 @@ export const App: React.FC = () => {
             setBalance(bal);
             setLockedStake(locked);
             setOnboarded(true);
-            void loadAccountAndAll();
           }}
         />
       )}

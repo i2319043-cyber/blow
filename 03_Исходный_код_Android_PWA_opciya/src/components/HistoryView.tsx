@@ -32,6 +32,7 @@ interface HistoryViewProps {
   equityCurve: { ts: number; balance: number; opType: string }[];
   instruments: InstrumentWithTick[];
   ledgerCount: number;
+  onForecastUpdated: (forecast: Forecast) => void;
 }
 
 type HistorySubTab = 'list' | 'analytics' | 'ledger';
@@ -44,6 +45,8 @@ const OP_LABELS: Record<string, string> = {
   REFUND_TIE: 'Возврат (равенство)',
   VOID_REFUND: 'Возврат (отмена)',
   BALANCE_RESET: 'Сброс баланса',
+  MANAGER_CREDIT: 'Бонус от руководителя',
+  MANAGER_DEBIT: 'Списание руководителем',
 };
 
 const FORECAST_STATUS_LABELS: Record<string, string> = {
@@ -61,12 +64,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   equityCurve,
   instruments,
   ledgerCount,
+  onForecastUpdated,
 }) => {
   const [subTab, setSubTab] = useState<HistorySubTab>('list');
   const [symbolFilter, setSymbolFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [dirFilter, setDirFilter] = useState('ALL');
   const [selectedForecast, setSelectedForecast] = useState<Forecast | null>(null);
+  const [reflectionDraft, setReflectionDraft] = useState('');
+  const [reflectionSaving, setReflectionSaving] = useState(false);
+  const [reflectionError, setReflectionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setReflectionDraft(selectedForecast?.reflection ?? '');
+    setReflectionError(null);
+  }, [selectedForecast?.id, selectedForecast?.reflection]);
+
+  const saveReflection = async () => {
+    if (!selectedForecast || reflectionSaving) return;
+    setReflectionSaving(true);
+    setReflectionError(null);
+    try {
+      const result = await api.saveForecastReflection(selectedForecast.id, reflectionDraft.trim());
+      setSelectedForecast(result.forecast);
+      onForecastUpdated(result.forecast);
+    } catch (err) {
+      setReflectionError((err as Error).message || 'Не удалось сохранить заметку.');
+    } finally {
+      setReflectionSaving(false);
+    }
+  };
 
   const [ledgerData, setLedgerData] = useState<{
     entries: LedgerEntry[];
@@ -768,6 +795,40 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 </span>
               </div>
             </div>
+
+            {selectedForecast.status !== 'OPEN' && selectedForecast.status !== 'SETTLING' && (
+              <form
+                className="space-y-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveReflection();
+                }}
+              >
+                <label htmlFor={`history-reflection-${selectedForecast.id}`} className="block text-[11px] font-bold text-slate-200">
+                  Что вы заметили? <span className="font-normal text-slate-500">(необязательно)</span>
+                </label>
+                <textarea
+                  id={`history-reflection-${selectedForecast.id}`}
+                  value={reflectionDraft}
+                  onChange={(event) => setReflectionDraft(event.target.value.slice(0, 240))}
+                  rows={2}
+                  maxLength={240}
+                  placeholder="Короткая заметка для будущего разбора…"
+                  className="w-full resize-y rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2 text-[11px] leading-relaxed text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/25"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[9.5px] text-slate-500">Заметка видна только вам · {reflectionDraft.length}/240</span>
+                  <button
+                    type="submit"
+                    disabled={!selectedForecast || reflectionSaving || reflectionDraft.trim() === (selectedForecast.reflection ?? '')}
+                    className="min-h-8 rounded-lg bg-sky-700 px-2.5 py-1.5 text-[10.5px] font-bold text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {reflectionSaving ? 'Сохраняем…' : 'Сохранить'}
+                  </button>
+                </div>
+                {reflectionError && <p role="alert" className="text-[10.5px] text-rose-300">{reflectionError}</p>}
+              </form>
+            )}
           </div>
         </div>
       )}

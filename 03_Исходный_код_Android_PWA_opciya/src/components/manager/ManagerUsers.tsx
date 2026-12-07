@@ -6,6 +6,8 @@ import {
   History,
   Loader2,
   Lock,
+  Minus,
+  Plus,
   RefreshCw,
   Search,
   Unlock,
@@ -21,7 +23,7 @@ import { managerUsersEmptyCopy } from '../../utils/emptyStates';
  * Пользователи в Приложении №2 (v3.20).
  *
  * Что здесь есть и чего нет — принципиально:
- *  • есть: кто зарегистрирован, баланс, сверка ledger (баланс == сумма операций),
+ *  • есть: кто зарегистрирован, баланс, сверка ledger, начисление/списание бонусных виртуальных баллов с обязательной причиной,
  *    активные прогнозы, история, блокировка/разблокировка с обязательной причиной;
  *  • нет и не появится: правка котировок, границ коридора, исходов и истории.
  *    Таких маршрутов на сервере не существует вовсе.
@@ -39,6 +41,7 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [onlyNotStarted, setOnlyNotStarted] = useState(false);
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [overview, setOverview] = useState<ManagerUserOverview | null>(null);
@@ -48,6 +51,9 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
   const [blockMode, setBlockMode] = useState<null | 'BLOCK' | 'UNBLOCK'>(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const [balanceAction, setBalanceAction] = useState<'ADD' | 'REMOVE'>('ADD');
+  const [balanceAmount, setBalanceAmount] = useState('');
+  const [balanceReason, setBalanceReason] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -129,23 +135,115 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
     }
   };
 
+  const submitBalanceAdjustment = async () => {
+    if (!openId) return;
+    const amount = Number(balanceAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-8) {
+      setError('Введите положительную сумму не более чем с двумя знаками после запятой.');
+      return;
+    }
+    if (balanceReason.trim().length < 3) {
+      setError('Укажите причину (минимум 3 символа).');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.managerAdjustUserBalance(openId, {
+        action: balanceAction,
+        amount,
+        reason: balanceReason.trim(),
+        requestId: crypto.randomUUID(),
+      });
+      setNotice(`${balanceAction === 'ADD' ? 'Начислено' : 'Списано'} ${formatPoints(amount)}. Новый баланс: ${formatPoints(result.balance)}.`);
+      setBalanceAmount('');
+      setBalanceReason('');
+      const [fresh] = await Promise.all([
+        api.managerUserOverview(openId),
+        load(),
+        loadLedger(openId),
+      ]);
+      setOverview(fresh);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter(
-      (user) =>
-        (user.displayName || '').toLowerCase().includes(q) ||
-        (user.login || '').toLowerCase().includes(q) ||
-        user.id.toLowerCase().includes(q),
-    );
-  }, [query, users]);
+    return users.filter((user) => {
+      if (onlyNotStarted && (user.deletedAt || user.status !== 'ACTIVE' || user.activeCount + user.historyCount > 0)) {
+        return false;
+      }
+      if (!q) return true;
+      return (user.displayName || '').toLowerCase().includes(q)
+        || (user.login || '').toLowerCase().includes(q)
+        || user.id.toLowerCase().includes(q);
+    });
+  }, [onlyNotStarted, query, users]);
 
   const blockedCount = users.filter((user) => user.status === 'BLOCKED').length;
+  const eligibleUsers = users.filter((user) => !user.deletedAt);
+  const usersWithForecasts = eligibleUsers.filter((user) => user.activeCount + user.historyCount > 0);
+  const notStartedUsers = eligibleUsers
+    .filter((user) => user.status === 'ACTIVE' && user.activeCount + user.historyCount === 0)
+    .sort((a, b) => (a.lastSeenAt ?? a.createdAt) - (b.lastSeenAt ?? b.createdAt));
+  const activeLastWeek = eligibleUsers.filter(
+    (user) => user.lastSeenAt !== null && user.lastSeenAt !== undefined && user.lastSeenAt >= Date.now() - 7 * 24 * 60 * 60 * 1000,
+  ).length;
 
   return (
     <div className="space-y-3">
       {notice && <Banner tone="ok">{notice}</Banner>}
       {error && <Banner tone="err">{error}</Banner>}
+
+      <Card>
+        <CardTitle icon={<Users className="w-4 h-4 text-indigo-400" />}>
+          Сводка по участникам
+        </CardTitle>
+        <div className="grid grid-cols-2 gap-1.5">
+          <Metric label="Аккаунтов" value={eligibleUsers.length} />
+          <Metric label="Входили за 7 дней" value={activeLastWeek} />
+          <Metric label="Уже делали прогноз" value={usersWithForecasts.length} tone="ok" />
+          <Metric label="Без первого прогноза" value={notStartedUsers.length} tone={notStartedUsers.length ? 'warn' : 'ok'} />
+        </div>
+        {notStartedUsers.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              Возможно, нужна подсказка
+            </div>
+            <p className="text-[10px] leading-relaxed text-slate-500">
+              Активные участники, у которых пока нет прогнозов. Откройте карточку, чтобы посмотреть детали.
+            </p>
+            {notStartedUsers.slice(0, 3).map((participant) => (
+              <button
+                key={participant.id}
+                type="button"
+                onClick={() => void openCard(participant.id)}
+                className="flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0B1120] px-2.5 py-2 text-left hover:border-indigo-700/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-[11px] font-bold text-slate-200">
+                    {participant.displayName || participant.login || 'Без имени'}
+                  </span>
+                  <span className="block truncate text-[9.5px] text-slate-500">
+                    {participant.lastSeenAt
+                      ? `последний вход ${formatDateTime(participant.lastSeenAt)}`
+                      : `регистрация ${formatDateTime(participant.createdAt)}`}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[10px] font-semibold text-indigo-300">Карточка</span>
+              </button>
+            ))}
+            {notStartedUsers.length > 3 && (
+              <div className="text-[9.5px] text-slate-500">И ещё {notStartedUsers.length - 3} без первого прогноза — используйте поиск ниже.</div>
+            )}
+          </div>
+        )}
+      </Card>
 
       <Card>
         <CardTitle
@@ -159,6 +257,21 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
         >
           Участники
         </CardTitle>
+
+        {notStartedUsers.length > 0 && (
+          <button
+            type="button"
+            aria-pressed={onlyNotStarted}
+            onClick={() => setOnlyNotStarted((value) => !value)}
+            className={`min-h-8 rounded-lg border px-2.5 py-1.5 text-[10.5px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+              onlyNotStarted
+                ? 'border-indigo-500/60 bg-indigo-500/20 text-indigo-200'
+                : 'border-amber-700/50 bg-amber-950/20 text-amber-200 hover:bg-amber-950/40'
+            }`}
+          >
+            {onlyNotStarted ? 'Показать всех участников' : `Только без первого прогноза · ${notStartedUsers.length}`}
+          </button>
+        )}
 
         <div className="flex gap-2">
           <div className="relative flex-1">
@@ -246,6 +359,56 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
                           label="Винрейт"
                           value={overview.stats.winRatePct === null ? '—' : `${overview.stats.winRatePct}%`}
                         />
+                      </div>
+
+                      <div className="bg-[#131C31] border border-indigo-900/50 rounded-lg p-2 space-y-2">
+                        <div className="text-[10.5px] font-bold text-slate-200">Корректировка бонусного счёта</div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            aria-pressed={balanceAction === 'ADD'}
+                            onClick={() => setBalanceAction('ADD')}
+                            className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10.5px] font-bold ${balanceAction === 'ADD' ? 'bg-emerald-950/50 border-emerald-700 text-emerald-300' : 'border-slate-700 text-slate-400'}`}
+                          >
+                            <Plus className="w-3 h-3" /> Начислить
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={balanceAction === 'REMOVE'}
+                            onClick={() => setBalanceAction('REMOVE')}
+                            className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10.5px] font-bold ${balanceAction === 'REMOVE' ? 'bg-rose-950/50 border-rose-700 text-rose-300' : 'border-slate-700 text-slate-400'}`}
+                          >
+                            <Minus className="w-3 h-3" /> Списать
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          inputMode="decimal"
+                          value={balanceAmount}
+                          onChange={(event) => setBalanceAmount(event.target.value)}
+                          aria-label="Сумма виртуальных баллов"
+                          placeholder="Сумма, например 500"
+                          className="w-full bg-[#0B1120] border border-slate-800 rounded-lg px-2 py-1.5 text-[12px] text-white outline-none focus:border-indigo-600"
+                        />
+                        <textarea
+                          value={balanceReason}
+                          onChange={(event) => setBalanceReason(event.target.value.slice(0, 300))}
+                          rows={2}
+                          aria-label="Причина корректировки бонусного счёта"
+                          placeholder="Причина — попадёт в историю и аудит"
+                          className="w-full bg-[#0B1120] border border-slate-800 rounded-lg px-2 py-1.5 text-[11px] text-white outline-none focus:border-indigo-600 resize-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={saving || !balanceAmount || Number(balanceAmount) <= 0 || balanceReason.trim().length < 3}
+                          onClick={() => void submitBalanceAdjustment()}
+                          className={`w-full py-1.5 rounded-lg text-[10.5px] font-bold text-white disabled:opacity-50 ${balanceAction === 'ADD' ? 'bg-emerald-700 hover:bg-emerald-600' : 'bg-rose-700 hover:bg-rose-600'}`}
+                        >
+                          {saving ? 'Сохраняем…' : balanceAction === 'ADD' ? 'Начислить баллы' : 'Списать баллы'}
+                        </button>
+                        <div className="text-[9.5px] text-slate-500">Операция сохраняется в неизменяемый ledger и аудит. Можно менять только виртуальные баллы.</div>
                       </div>
 
                       <div
@@ -409,12 +572,13 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
                               key={entry.id}
                               className="flex items-center gap-2 text-[10px] bg-[#131C31] border border-slate-800 rounded-lg px-2 py-1"
                             >
-                              <span className="text-slate-400 font-mono">{entry.opType}</span>
+                              <span className="shrink-0 text-slate-400">{entry.opType === 'MANAGER_CREDIT' ? 'Ручное начисление' : entry.opType === 'MANAGER_DEBIT' ? 'Ручное списание' : entry.opType}</span>
                               <span className={entry.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
                                 {entry.delta >= 0 ? '+' : ''}
                                 {entry.delta}
                               </span>
-                              <span className="ml-auto text-slate-500">{formatDateTime(entry.createdAt)}</span>
+                              <span className="min-w-0 truncate text-slate-500" title={entry.note}>{entry.note}</span>
+                              <span className="shrink-0 text-slate-500">{formatDateTime(entry.createdAt)}</span>
                             </div>
                           ))}
                         </div>
@@ -428,7 +592,7 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
         })}
       </Card>
 
-      <p className="text-[10px] text-slate-600 leading-relaxed text-center">
+      <p className="text-[10px] text-slate-400 leading-relaxed text-center">
         Руководитель видит баланс, историю и переписку — это часть учебного регламента и закреплено
         согласием 152-ФЗ. Менять котировки, коридор и исходы прогнозов через этот интерфейс нельзя.
       </p>
@@ -436,12 +600,12 @@ export const ManagerUsers: React.FC<{ onAuthLost: () => void }> = ({ onAuthLost 
   );
 };
 
-const Metric: React.FC<{ label: string; value: string; tone?: 'ok' | 'err' }> = ({ label, value, tone }) => (
+const Metric: React.FC<{ label: string; value: string | number; tone?: 'ok' | 'warn' | 'err' }> = ({ label, value, tone }) => (
   <div className="bg-[#131C31] border border-slate-800 rounded-lg px-2 py-1.5">
     <div className="text-[9.5px] text-slate-500 uppercase tracking-wider">{label}</div>
     <div
       className={`text-[12.5px] font-bold ${
-        tone === 'err' ? 'text-rose-400' : tone === 'ok' ? 'text-emerald-300' : 'text-white'
+        tone === 'err' ? 'text-rose-400' : tone === 'warn' ? 'text-amber-300' : tone === 'ok' ? 'text-emerald-300' : 'text-white'
       }`}
     >
       {value}

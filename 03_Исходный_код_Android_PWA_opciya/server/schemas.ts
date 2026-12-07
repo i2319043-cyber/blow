@@ -148,6 +148,11 @@ export const createForecastSchema = z.object({
   note: z.string().trim().max(140).nullish(),
 });
 
+/** Короткая заметка после расчёта; пустая строка очищает её. */
+export const forecastReflectionSchema = z.object({
+  reflection: z.string().trim().max(240),
+});
+
 export const chatAttachmentSchema = z.object({
   id: z.string().trim().max(64).optional(),
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
@@ -178,6 +183,15 @@ export const managerStatusSchema = z.object({
 
 export const managerChatReplySchema = z.object({
   bodyText: z.string().trim().min(1).max(2000),
+});
+
+export const managerBalanceAdjustmentSchema = z.object({
+  action: z.enum(['ADD', 'REMOVE']),
+  amount: z.number().finite().positive().max(1_000_000_000).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, {
+    message: 'Сумма должна быть указана максимум с двумя знаками после запятой',
+  }),
+  reason: z.string().trim().min(3, 'Укажите причину (минимум 3 символа)').max(300),
+  requestId: z.string().uuid(),
 });
 
 export const systemModeSchema = z.object({

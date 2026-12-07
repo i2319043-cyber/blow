@@ -279,6 +279,13 @@ describe('QA-01…QA-14', () => {
       stake: 150,
     });
     expect(first.status).toBe(201);
+    const reflectionWhileOpen = await api(`/api/v1/forecasts/${first.data.forecast.id}/reflection`, {
+      method: 'PATCH',
+      token: main.token,
+      body: { reflection: 'Пока рано подводить итог' },
+    });
+    expect(reflectionWhileOpen.status).toBe(409);
+    expect(reflectionWhileOpen.data.error).toBe('FORECAST_NOT_SETTLED');
     const balanceAfterFirst = first.data.balance;
     const ledgerAfterFirst = (await ledgerOf(main.token)).entries.length;
 
@@ -359,6 +366,40 @@ describe('QA-01…QA-14', () => {
       expect(h.pEnd).toBe(h.p0);
       expect(h.netDelta).toBe(0);
     }
+
+    const savedReflection = await api<{ forecast: any }>(`/api/v1/forecasts/${h.id}/reflection`, {
+      method: 'PATCH',
+      token: main.token,
+      body: { reflection: 'Я сравнил цену расчёта с ценой входа.' },
+    });
+    expect(savedReflection.status).toBe(200);
+    expect(savedReflection.data.forecast.reflection).toBe('Я сравнил цену расчёта с ценой входа.');
+    expect(savedReflection.data.forecast.reflectionAt).toEqual(expect.any(Number));
+    expect((await history(main.token, h.id)).reflection).toBe('Я сравнил цену расчёта с ценой входа.');
+    const managerOverview = await api<{ recentHistory: any[] }>(`/api/v1/manager/users/${main.userId}/overview`, {
+      token: managerToken,
+    });
+    const managerForecast = managerOverview.data.recentHistory.find((forecast) => forecast.id === h.id);
+    expect(managerForecast).toBeDefined();
+    expect(managerForecast).not.toHaveProperty('reflection');
+    expect(managerForecast).not.toHaveProperty('reflectionAt');
+
+    const clearedReflection = await api<{ forecast: any }>(`/api/v1/forecasts/${h.id}/reflection`, {
+      method: 'PATCH',
+      token: main.token,
+      body: { reflection: '' },
+    });
+    expect(clearedReflection.status).toBe(200);
+    expect(clearedReflection.data.forecast.reflection).toBeNull();
+    expect(clearedReflection.data.forecast.reflectionAt).toBeNull();
+    expect((await history(main.token, h.id)).reflection).toBeNull();
+
+    const otherUserReflection = await api(`/api/v1/forecasts/${h.id}/reflection`, {
+      method: 'PATCH',
+      token: lowerUser.token,
+      body: { reflection: 'Не моя запись' },
+    });
+    expect(otherUserReflection.status).toBe(404);
 
     // QA-04 — LOWER: зеркально
     const l = await history(lowerUser.token, lowerRes.data.forecast.id);

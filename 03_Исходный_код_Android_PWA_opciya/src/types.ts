@@ -9,7 +9,9 @@ export type LedgerOpType =
   | 'DEBIT_STAKE'
   | 'CREDIT_PAYOUT'
   | 'REFUND_STAKE'
-  | 'BALANCE_RESET';
+  | 'BALANCE_RESET'
+  | 'MANAGER_CREDIT'
+  | 'MANAGER_DEBIT';
 
 export interface InstrumentConfig {
   symbol: string;
@@ -117,6 +119,9 @@ export interface Forecast {
   tag?: ForecastTag | null;
   /** Короткая заметка к прогнозу */
   note?: string | null;
+  /** Необязательная рефлексия после расчёта прогноза */
+  reflection?: string | null;
+  reflectionAt?: number | null;
 }
 
 export interface LedgerEntry {
@@ -234,7 +239,7 @@ export interface AdminAuditEntry {
   id: number;
   actorId: string;
   actorName: string;
-  actionType: 'USER_BLOCK' | 'USER_UNBLOCK' | 'VIEW_PROFILE' | 'CHAT_REPLY' | 'INVITE_CREATED' | 'INVITE_REVOKED';
+  actionType: 'USER_BLOCK' | 'USER_UNBLOCK' | 'VIEW_PROFILE' | 'CHAT_REPLY' | 'INVITE_CREATED' | 'INVITE_REVOKED' | 'BALANCE_ADJUSTMENT';
   targetUserId: string;
   reason: string;
   createdAt: number;
@@ -289,6 +294,8 @@ export interface ManagerUserSummary extends Omit<UserAccount, 'passwordHash'> {
   lockedStake: number;
   activeCount: number;
   historyCount: number;
+  /** Последний успешный вход или обновление сессии; наружу не передаются IP и deviceName. */
+  lastSeenAt?: number | null;
 }
 
 /** Карточка пользователя: баланс, сверка ledger, история, блокировки. */

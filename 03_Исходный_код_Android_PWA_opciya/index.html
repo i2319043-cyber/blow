@@ -16,12 +16,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Опция" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="description" content="Опция — учебный тренажёр прогнозирования рыночных котировок на виртуальных баллах" />
+    <meta name="description" content="Опция — анализируйте рыночные котировки, проверяйте стратегии и отслеживайте результаты прогнозов." />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <title>Опция · Учебный тренажёр прогнозов</title>
+    <title>Опция</title>
 
     <!--
       Заставка №1 — мгновенная (v3.28).
@@ -104,11 +104,7 @@
         #boot-splash .boot-bar > i { animation: none; }
       }
     </style>
-    <script>
-      // Класс ставится до первой отрисовки: без него `#root` успел бы показать
-      // пустой экран раньше, чем сработает CSS выше.
-      document.documentElement.classList.add('booting');
-    </script>
+    <script src="/boot.js"></script>
   </head>
   <body class="bg-[#060B16] text-slate-100 antialiased selection:bg-blue-600/40">
     <div id="boot-splash" role="status" aria-label="Опция загружается">

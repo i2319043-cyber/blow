@@ -22,6 +22,7 @@ beforeAll(async () => {
     env: {
       RATE_LIMIT_AUTH_MAX: '200',
       RATE_LIMIT_MANAGER_AUTH_MAX: '200',
+      RATE_LIMIT_EXPORT_MAX: '200',
     },
   });
   call = makeApi(server.base);
@@ -131,6 +132,46 @@ describe('инвайты и регистрация', () => {
       consent152Fz: false,
     } });
     expect(noConsent.status).toBe(400);
+  });
+
+  it('новый участник получает баланс для первого прогноза, а успешный вход обновляет отметку активности', async () => {
+    const token = await managerToken();
+    const [code] = await issueInvite(token);
+    const loginName = `first-run-${Date.now()}`;
+    const registered = await call<{
+      user: { id: string };
+      balance: number;
+      sessionToken: string;
+    }>('/api/v1/auth/register', { body: registerBody(code, loginName) });
+    expect(registered.status).toBe(201);
+    expect(registered.data.balance).toBe(10_000);
+
+    const listBefore = await call<{ users: Array<{ id: string; lastSeenAt: number | null }> }>(
+      '/api/v1/manager/users',
+      { token },
+    );
+    const before = listBefore.data.users.find((item) => item.id === registered.data.user.id)?.lastSeenAt;
+    expect(before).toEqual(expect.any(Number));
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const login = await call<{ balance: number }>('/api/v1/auth/login', {
+      body: { login: loginName, password: PASSWORD },
+    });
+    expect(login.status).toBe(200);
+    expect(login.data.balance).toBe(10_000);
+
+    const listAfter = await call<{ users: Array<{ id: string; lastSeenAt: number | null }> }>(
+      '/api/v1/manager/users',
+      { token },
+    );
+    const after = listAfter.data.users.find((item) => item.id === registered.data.user.id)?.lastSeenAt;
+    expect(after).toBeGreaterThan(before!);
+
+    const ledger = await call<{ entries: Array<{ opType: string; delta: number }> }>('/api/v1/account/ledger', {
+      token: registered.data.sessionToken,
+    });
+    expect(ledger.status).toBe(200);
+    expect(ledger.data.entries).toContainEqual(expect.objectContaining({ opType: 'INITIAL_GRANT', delta: 10_000 }));
   });
 
   it('в ответе регистрации нет хеша пароля', async () => {

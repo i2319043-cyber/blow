@@ -942,6 +942,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={() => setShowEma((v) => !v)}
+            aria-pressed={showEma}
+            title="Показать или скрыть EMA 9/21"
             className={`flex min-h-7 items-center px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
               showEma
                 ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
@@ -966,6 +968,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <button
             type="button"
             onClick={() => setShowRsi((v) => !v)}
+            aria-pressed={showRsi}
+            title="Показать или скрыть RSI 14"
             className={`flex min-h-7 items-center px-1.5 py-1 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
               showRsi
                 ? 'bg-violet-500/20 text-violet-300 border-violet-500/45'
@@ -1018,6 +1022,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           </button>
         </div>
       </div>
+
+      <details className="group border-b border-slate-800/60 px-3 py-1.5 text-[10.5px] text-slate-400">
+        <summary className="min-h-7 cursor-pointer list-none font-semibold text-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70">
+          Что показывают EMA, RSI и BB?
+        </summary>
+        <div className="space-y-1.5 pb-1.5 pt-1 leading-relaxed">
+          <p><strong className="text-slate-200">EMA 9/21</strong> — две средние цены закрытия; EMA 9 быстрее реагирует на новые свечи, EMA 21 сглаживает движение.</p>
+          <p><strong className="text-slate-200">RSI 14</strong> сравнивает недавние подъёмы и снижения в шкале от 0 до 100. Значения выше 70 или ниже 30 описывают сильное движение, но не гарантируют разворот.</p>
+          <p><strong className="text-slate-200">BB</strong> — полосы вокруг средней цены, ширина которых меняется вместе с волатильностью.</p>
+          <p className="text-slate-500">Индикаторы описывают прошлые котировки и могут запаздывать; это учебные инструменты, а не готовые рекомендации.</p>
+        </div>
+      </details>
 
       {/* Inline Support/Resistance Level & Price Alert Bar */}
       {(levelDrawerOpen || symLevels.length > 0) && (

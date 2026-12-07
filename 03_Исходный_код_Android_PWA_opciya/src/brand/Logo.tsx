@@ -108,7 +108,7 @@ export const OptionMark: React.FC<MarkProps> = ({ variant = 'client', size = 40,
 export const BrandLockup: React.FC<{
   variant?: BrandVariant;
   size?: number;
-  subtitle?: string;
+  subtitle?: string | null;
   className?: string;
 }> = ({ variant = 'client', size = 40, subtitle, className = '' }) => {
   const isManager = variant === 'manager';
@@ -124,9 +124,11 @@ export const BrandLockup: React.FC<{
             </span>
           )}
         </div>
-        <div className={`text-[10px] ${isManager ? 'text-indigo-200/70' : 'text-slate-400'}`}>
-          {subtitle ?? (isManager ? 'кабинет руководителя' : 'тренажёр прогнозов')}
-        </div>
+        {subtitle !== null && (
+          <div className={`text-[10px] ${isManager ? 'text-indigo-200/70' : 'text-slate-400'}`}>
+            {subtitle ?? (isManager ? 'кабинет руководителя' : 'тренажёр прогнозов')}
+          </div>
+        )}
       </div>
     </div>
   );

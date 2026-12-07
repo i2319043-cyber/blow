@@ -54,11 +54,13 @@ import {
   chatReadSchema,
   corridorQuoteSchema,
   createForecastSchema,
+  forecastReflectionSchema,
   clientErrorSchema,
   deleteAccountSchema,
   invitesSchema,
   loginSchema,
   managerChatReplySchema,
+  managerBalanceAdjustmentSchema,
   managerSessionSchema,
   registerSchema,
   refreshTokenSchema,
@@ -134,7 +136,9 @@ if (!pushService.enabled) {
 }
 
 const app = express();
-app.set('trust proxy', true);
+// Production topology has one reverse proxy (Caddy). Trust exactly that hop;
+// trusting every forwarded address lets clients spoof IP-based rate limits.
+app.set('trust proxy', 1);
 app.set('x-powered-by', false);
 app.use(securityHeaders(PRODUCTION_MODE));
 app.use(accessLog({ format: CONFIG.logFormat }));
@@ -781,6 +785,7 @@ app.post('/api/v1/auth/session', limitAuth, validateBody(authSessionSchema), (re
     contact && contact.trim()
       ? store.registerOrLogin(displayName || 'Участник', contact)
       : store.getDefaultUser();
+  store.markUserSeen(user.id);
 
   const role: RefreshRole = user.role === 'MANAGER' ? 'MANAGER' : 'USER';
   const auth = issueAuthPair(user.id, role, role === 'MANAGER');
@@ -861,6 +866,7 @@ app.post('/api/v1/auth/login', limitLogin, validateBody(loginSchema), (req, res)
     return;
   }
   const role: RefreshRole = user.role === 'MANAGER' ? 'MANAGER' : 'USER';
+  store.markUserSeen(user.id);
   const auth = issueAuthPair(user.id, role, role === 'MANAGER');
   res.json({
     user: sanitizeUser(user),
@@ -972,6 +978,7 @@ app.post('/api/v1/auth/refresh', limitAuth, validateBody(refreshTokenSchema), (r
     return;
   }
 
+  if (result.record.role === 'USER') store.markUserSeen(result.record.userId);
   const access = issueSessionToken(result.record.userId, result.record.role, {
     mfa: result.record.mfa,
   });
@@ -1264,6 +1271,24 @@ app.get('/api/v1/forecasts/history', (req, res) => {
     },
     equityCurve,
   });
+});
+
+app.patch('/api/v1/forecasts/:id/reflection', limitForecast, validateBody(forecastReflectionSchema), async (req, res) => {
+  const userId = resolveUserId(req);
+  const { reflection } = req.body as { reflection: string };
+  const result = store.saveForecastReflection(userId, String(req.params.id), reflection);
+  if ('error' in result) {
+    const status = result.error === 'NOT_FOUND' ? 404 : 409;
+    res.status(status).json({
+      error: result.error,
+      message: result.error === 'NOT_FOUND'
+        ? 'Прогноз не найден.'
+        : 'Заметку можно добавить после расчёта прогноза.',
+    });
+    return;
+  }
+  await store.flush();
+  res.json({ forecast: result.forecast });
 });
 
 /**
@@ -1728,12 +1753,17 @@ app.get('/api/v1/manager/users', requireManagerAuth, (_req, res) => {
   const users = store.getUsers().map((u) => {
     const history = store.getUserForecastHistory(u.id);
     const active = store.getOpenForecasts(u.id);
+    const lastSeenAt = store.getSessions(u.id).reduce<number | null>(
+      (latest, session) => Math.max(latest ?? 0, session.lastSeenAt),
+      null,
+    );
     return {
       ...sanitizeUser(u),
       balance: store.getBalance(u.id),
       lockedStake: store.getLockedStake(u.id),
       activeCount: active.length,
       historyCount: history.length,
+      lastSeenAt,
     };
   });
   res.json({ users });
@@ -1761,7 +1791,8 @@ app.get('/api/v1/manager/users/:id/overview', requireManagerAuth, (req, res) => 
     ledgerIntegrityOk: store.getBalance(user.id) === ledgerSum,
     lockedStake: store.getLockedStake(user.id),
     activeForecasts: store.getOpenForecasts(user.id),
-    recentHistory: history.slice(0, 20),
+    // Личные заметки после расчёта прогноза не передаются руководителю.
+    recentHistory: history.slice(0, 20).map(({ reflection: _reflection, reflectionAt: _reflectionAt, ...forecast }) => forecast),
     stats: {
       totalForecasts: history.length,
       winRatePct: decided > 0 ? Math.round((wins / decided) * 1000) / 10 : null,
@@ -1773,6 +1804,50 @@ app.get('/api/v1/manager/users/:id/overview', requireManagerAuth, (req, res) => 
 
 app.get('/api/v1/manager/users/:id/ledger', requireManagerAuth, (req, res) => {
   res.json({ ledger: store.getLedger(String(req.params.id)) });
+});
+
+app.post('/api/v1/manager/users/:id/balance-adjustments', requireManagerAuth, validateBody(managerBalanceAdjustmentSchema), (req, res) => {
+  const targetId = String(req.params.id);
+  const user = store.getUser(targetId);
+  if (!user) {
+    res.status(404).json({ error: 'USER_NOT_FOUND' });
+    return;
+  }
+  const { action, amount, reason, requestId } = req.body as {
+    action: 'ADD' | 'REMOVE'; amount: number; reason: string; requestId: string;
+  };
+  const idempotencyKey = `manager-adjust:${requestId}`;
+  const prior = store.getLedger(targetId).find((entry) => entry.idempotencyKey === idempotencyKey);
+  if (prior) {
+    res.json({ balance: store.getBalance(targetId), entry: prior });
+    return;
+  }
+  const delta = action === 'ADD' ? amount : -amount;
+  try {
+    const entry = store.appendLedger(
+      targetId,
+      action === 'ADD' ? 'MANAGER_CREDIT' : 'MANAGER_DEBIT',
+      delta,
+      null,
+      idempotencyKey,
+      `${action === 'ADD' ? 'Начисление' : 'Списание'} руководителем: ${reason.trim()}`,
+    );
+    broadcastToUser(targetId, { ch: 'forecasts:self', event: 'BALANCE_ADJUSTED', balanceAfter: entry.balanceAfter });
+    store.appendAudit(
+      'mgr-001',
+      'Руководитель проекта',
+      'BALANCE_ADJUSTMENT',
+      targetId,
+      `${action === 'ADD' ? 'Начислено' : 'Списано'} ${amount} б. Причина: ${reason.trim()}`,
+    );
+    res.json({ balance: entry.balanceAfter, entry });
+  } catch (error) {
+    if ((error as Error).message === 'INSUFFICIENT_BALANCE') {
+      res.status(409).json({ error: 'INSUFFICIENT_BALANCE', message: 'Нельзя списать больше доступного баланса.' });
+      return;
+    }
+    throw error;
+  }
 });
 
 app.patch('/api/v1/manager/users/:id/status', requireManagerAuth, validateBody(managerStatusSchema), (req, res) => {
@@ -2054,7 +2129,7 @@ if (isProduction && fs.existsSync(DIST_DIR)) {
       maxAge: '1h',
       setHeaders: (res, filePath) => {
         // service worker и manifest не кэшируем — иначе обновления не доезжают
-        if (/(sw\.js|manifest\.json|index\.html)$/.test(filePath)) {
+        if (/(sw\.js|boot\.js|manifest\.json|index\.html)$/.test(filePath)) {
           res.setHeader('Cache-Control', 'no-cache');
         }
         // Ассеты Vite содержат хэш в имени, поэтому их можно кэшировать «навсегда»:

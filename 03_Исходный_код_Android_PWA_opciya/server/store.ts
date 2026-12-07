@@ -859,6 +859,14 @@ export class AppStore {
     ];
     this.touchUser(user.id);
     this.touchSession(user.id);
+    this.appendLedger(
+      user.id,
+      'INITIAL_GRANT',
+      INITIAL_VIRTUAL_BALANCE,
+      null,
+      `init:${user.id}`,
+      'Стартовый учебный баланс виртуальных баллов',
+    );
     this.scheduleSave();
     return user;
   }
@@ -962,6 +970,24 @@ export class AppStore {
 
   public getSessions(userId: string): UserSession[] {
     return this.data.sessions[userId] || [];
+  }
+
+  /** Обновляет отметку активности при успешном входе или ротации сессии. */
+  public markUserSeen(userId: string, now = Date.now()): void {
+    const sessions = this.data.sessions[userId];
+    if (!sessions?.length) return;
+
+    let changed = false;
+    for (const session of sessions) {
+      if (session.current && now > session.lastSeenAt) {
+        session.lastSeenAt = now;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+
+    this.touchSession(userId);
+    this.scheduleSave();
   }
 
   public revokeOtherSessions(userId: string): { sessions: UserSession[]; revokedCount: number } {
@@ -1088,6 +1114,27 @@ export class AppStore {
     return this.data.forecasts
       .filter((f) => f.userId === userId)
       .sort((a, b) => b.openedAt - a.openedAt);
+  }
+
+  /** Сохранить личную заметку по уже рассчитанному прогнозу. */
+  public saveForecastReflection(
+    userId: string,
+    forecastId: string,
+    reflection: string,
+    now = Date.now(),
+  ): { forecast: Forecast } | { error: 'NOT_FOUND' | 'FORECAST_NOT_SETTLED' } {
+    const forecast = this.data.forecasts.find((item) => item.id === forecastId && item.userId === userId);
+    if (!forecast) return { error: 'NOT_FOUND' };
+    if (forecast.status === 'OPEN' || forecast.status === 'SETTLING') {
+      return { error: 'FORECAST_NOT_SETTLED' };
+    }
+
+    const trimmed = reflection.trim();
+    forecast.reflection = trimmed || null;
+    forecast.reflectionAt = trimmed ? now : null;
+    this.touchForecast(forecast.id);
+    this.scheduleSave();
+    return { forecast };
   }
 
   public settleForecast(

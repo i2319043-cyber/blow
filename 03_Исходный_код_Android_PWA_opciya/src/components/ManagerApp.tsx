@@ -266,6 +266,7 @@ export const ManagerApp: React.FC = () => {
       </header>
 
       <main className="relative z-[1] p-4 max-w-md w-full mx-auto">
+        <h1 className="sr-only">Кабинет руководителя</h1>
         {tab === 'invites' && <ManagerInvites onAuthLost={handleAuthLost} />}
         {tab === 'users' && <ManagerUsers onAuthLost={handleAuthLost} />}
         {tab === 'chats' && <ManagerChats onAuthLost={handleAuthLost} />}

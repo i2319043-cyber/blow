@@ -51,7 +51,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   ];
 
   return (
-    <nav className="sticky bottom-0 z-30 bg-[#0B1120]/85 backdrop-blur-xl border-t border-slate-800/80 px-1 pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5 shadow-[0_-14px_34px_-20px_rgba(2,6,23,0.95)]">
+    <nav className="premium-bottom-nav sticky bottom-0 z-30 bg-[#0B1120]/85 backdrop-blur-xl border-t border-slate-800/80 px-1 pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5 shadow-[0_-14px_34px_-20px_rgba(2,6,23,0.95)]">
       {/* Тонкая цветная линия сверху: связывает панель с фоном приложения */}
       <div className="pointer-events-none absolute inset-x-0 -top-px h-px bg-gradient-to-r from-transparent via-blue-500/40 to-transparent" />
       <div className="grid grid-cols-5 gap-0.5">
